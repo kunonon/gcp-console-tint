@@ -154,8 +154,9 @@ body {
    gradient. A halo of the popover surface (--overlay) cuts it out of the strip on any stop colour
    in both themes, and the stop being edited wears a wider one on top of its larger size. Not the
    accent ring: that stays the panel's one "in use" mark (see FillEditor). `:where` keeps the halo
-   at the bead's own specificity, so the later `.color-chip` rules (transitions only) are not
-   flagged as descending. */
+   at the bead's own specificity. It was written when the bead's transition rule came after this
+   one and would have been flagged as descending; that rule now sits above, and the selector
+   stays as it is. */
 :where(.fill-strip) .color-chip {
   box-shadow: 0 0 0 1px var(--overlay);
 }
