@@ -128,6 +128,16 @@ body {
   background-origin: border-box;
 }
 
+/* How fast a bead's selection ring fades and how fast it answers a press. Like the
+   `.outlined-control` rule above, it belongs to the interaction motion rules at the end of this
+   file ("Hand-built controls"); it sits here because it has to come before the more specific
+   `.color-chip:focus-visible` selectors below (Biome's noDescendingSpecificity). */
+.color-chip {
+  transition:
+    box-shadow 150ms var(--ease-out),
+    scale 250ms var(--ease-smooth);
+}
+
 /* The gradient preview strip in the stop editor: the same rim and the same forced-colours
    opt-out as the beads (a Windows contrast theme would otherwise drop the gradient image), and
    the image laid over the border box so the rim shows the fill under it, not a wrapped tile.
@@ -144,8 +154,9 @@ body {
    gradient. A halo of the popover surface (--overlay) cuts it out of the strip on any stop colour
    in both themes, and the stop being edited wears a wider one on top of its larger size. Not the
    accent ring: that stays the panel's one "in use" mark (see FillEditor). `:where` keeps the halo
-   at the bead's own specificity, so the later `.color-chip` rules (transitions only) are not
-   flagged as descending. */
+   at the bead's own specificity. It was written when the bead's transition rule came after this
+   one and would have been flagged as descending; that rule now sits above, and the selector
+   stays as it is. */
 :where(.fill-strip) .color-chip {
   box-shadow: 0 0 0 1px var(--overlay);
 }
@@ -353,14 +364,14 @@ button.outlined-control:focus-visible,
     scale 150ms var(--ease-out-fluid);
   pointer-events: none;
 }
+.theme-switch:not(:has(> .toggle-button[data-selected="true"]))::before {
+  opacity: 0;
+}
 .theme-switch:has(> .toggle-button:nth-child(2)[data-selected="true"])::before {
   translate: 100% 0;
 }
 .theme-switch:has(> .toggle-button:nth-child(3)[data-selected="true"])::before {
   translate: 200% 0;
-}
-.theme-switch:not(:has(> .toggle-button[data-selected="true"]))::before {
-  opacity: 0;
 }
 /* Pressing the already-selected option pushes the thumb down a little. */
 .theme-switch:has(> .toggle-button[data-selected="true"][data-pressed="true"])::before {
@@ -1040,13 +1051,9 @@ html.theme-transitions {
    to 0.93. The selection ring is a box-shadow, so it fades between chips at the ring speed HeroUI
    uses (150ms). No hover movement: this is a dense list. The hex control is a text field, so like
    the Height field it does not tint under the pointer. None of these elements carries a HeroUI
-   class, so no HeroUI transition list is replaced. The transition of `.outlined-control` is
-   declared near the top of this file, above the `.dark .outlined-control` rule. */
-.color-chip {
-  transition:
-    box-shadow 150ms var(--ease-out),
-    scale 250ms var(--ease-smooth);
-}
+   class, so no HeroUI transition list is replaced. The transitions themselves are declared near
+   the top of this file: `.outlined-control`'s above the `.dark .outlined-control` rule, and
+   `.color-chip`'s above the bead's `:focus-visible` rules. */
 button.outlined-control:hover {
   background-color: color-mix(in srgb, var(--default) 60%, transparent);
 }
