@@ -11,7 +11,7 @@ allowBuilds:
 # refreshes behind that window. pnpm also checks the versions already in pnpm-lock.yaml
 # against this policy on every install (frozen or not), so a lockfile carrying a version
 # younger than a week is rejected until it ages — or until the package is listed under
-# minimumReleaseAgeExclude. pnpm 11's default is one day.
+# minimumReleaseAgeExclude. pnpm's built-in default is one day.
 minimumReleaseAge: 10080
 overrides:
   # React Aria, held below 1.22 (react-aria 3.53): HeroUI's react-aria and react-aria-components
