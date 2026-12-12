@@ -1,4 +1,4 @@
-FROM node:26-trixie-slim
+FROM node:26.15.0-trixie-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
