@@ -32,7 +32,7 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: pnpm
@@ -84,8 +84,8 @@ jobs:
         browser: [chrome, firefox]
         suite: [ui, other]
     env:
-      E2E_CHROME_VERSION: 158.0.8127.88
-      E2E_FIREFOX_VERSION: stable_161.0
+      E2E_CHROME_VERSION: 158.0.8127.107
+      E2E_FIREFOX_VERSION: stable_161.0.1
       GECKODRIVER_VERSION: 0.37.1
     steps:
       - name: Checkout repository
@@ -97,7 +97,7 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: pnpm
