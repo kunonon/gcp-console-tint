@@ -306,7 +306,8 @@ function layOutRuleRows() {
 }
 
 // A primary mouse button. PointerEventInit's isPrimary defaults to false, which the grip ignores.
-// jsdom has no setPointerCapture, so these also check that reordering works without it.
+// jsdom never captures the pointer (setPointerCapture is missing or a no-op), so these also check
+// that reordering works without capture.
 const POINTER = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
 
 // Presses the row's grip at the row's center, moves through `path` (viewport y) and releases on its
@@ -2898,8 +2899,8 @@ describe('App', () => {
 
       render(<App settingsStore={store} />);
 
-      // jsdom has no matchMedia, so the default 'auto' would show light here: mounting must not
-      // replace what was painted with the default theme.
+      // jsdom never reports a dark system scheme, so the default 'auto' would show light here:
+      // mounting must not replace what was painted with the default theme.
       expect(screen.getByRole('status').textContent).toContain('Loading settings');
       expect(root.classList.contains('dark')).toBe(true);
       expect(localStorage.getItem(THEME_HINT_KEY)).toBe('dark');

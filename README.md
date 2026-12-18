@@ -22,15 +22,15 @@ Click the toolbar icon: the settings open in the side panel (Chrome) or sidebar 
 ## Install
 
 - **Chrome**: install from the [Chrome Web Store](https://chromewebstore.google.com/detail/gcp-console-tint/kaekepkbdapagaiikdbhdlkbefoepghi).
-- **Firefox**: not published to AMO yet — build from source below.
+- **Firefox**: install from [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/gcp-console-tint/).
 
 ### Build from source
 
 Build inside Docker (no Node or pnpm needed on the host):
 
 ```sh
-docker compose run --rm dev sh -c "npm install -g corepack@0.36.0 && corepack enable && pnpm install && pnpm build"          # Chrome  → .output/chrome-mv3
-docker compose run --rm dev sh -c "npm install -g corepack@0.36.0 && corepack enable && pnpm install && pnpm build:firefox"  # Firefox → .output/firefox-mv2
+docker compose run --rm dev sh -c "npm install -g corepack@0.37.0 && corepack enable && pnpm install && pnpm build"          # Chrome  → .output/chrome-mv3
+docker compose run --rm dev sh -c "npm install -g corepack@0.37.0 && corepack enable && pnpm install && pnpm build:firefox"  # Firefox → .output/firefox-mv2
 ```
 
 - **Chrome**: `chrome://extensions` → enable Developer mode → *Load unpacked* → select `.output/chrome-mv3`

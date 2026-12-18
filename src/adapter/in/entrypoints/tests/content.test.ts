@@ -1231,20 +1231,25 @@ describe('content script', () => {
   });
 
   describe('project-switch transitions', () => {
-    it('does not throw and treats motion as enabled when window.matchMedia is undefined (plain jsdom)', async () => {
-      expect(window.matchMedia).toBeUndefined();
+    it('does not throw and treats motion as enabled when window.matchMedia is undefined', async () => {
+      vi.stubGlobal('matchMedia', undefined);
+      try {
+        expect(window.matchMedia).toBeUndefined();
 
-      await fakeBrowser.storage.local.set(
-        tintSettingsWithRule({ topBar: { color: { paletteId: null, custom: solid('#111111') } } }),
-      );
-      setTestProjectLocation();
+        await fakeBrowser.storage.local.set(
+          tintSettingsWithRule({ topBar: { color: { paletteId: null, custom: solid('#111111') } } }),
+        );
+        setTestProjectLocation();
 
-      expect(() => runContentScript()).not.toThrow();
-      await flush();
+        expect(() => runContentScript()).not.toThrow();
+        await flush();
 
-      const { bar, styleEl } = getElements();
-      expect(bar.style.transition).not.toBe('');
-      expect(styleEl.textContent).toContain('transition:');
+        const { bar, styleEl } = getElements();
+        expect(bar.style.transition).not.toBe('');
+        expect(styleEl.textContent).toContain('transition:');
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
     it('applies the color and height transitions to the bar element when motion is not reduced', async () => {
