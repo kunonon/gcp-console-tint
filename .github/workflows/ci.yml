@@ -84,8 +84,8 @@ jobs:
         browser: [chrome, firefox]
         suite: [ui, other]
     env:
-      E2E_CHROME_VERSION: 158.0.8127.107
-      E2E_FIREFOX_VERSION: stable_161.0.1
+      E2E_CHROME_VERSION: 159.0.8154.59
+      E2E_FIREFOX_VERSION: stable_162.0
       GECKODRIVER_VERSION: 0.37.1
     steps:
       - name: Checkout repository
