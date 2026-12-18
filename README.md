@@ -22,7 +22,7 @@ Click the toolbar icon: the settings open in the side panel (Chrome) or sidebar 
 ## Install
 
 - **Chrome**: install from the [Chrome Web Store](https://chromewebstore.google.com/detail/gcp-console-tint/kaekepkbdapagaiikdbhdlkbefoepghi).
-- **Firefox**: not published to AMO yet — build from source below.
+- **Firefox**: install from [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/gcp-console-tint/).
 
 ### Build from source
 
