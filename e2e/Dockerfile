@@ -1,4 +1,4 @@
-FROM node:26.15.0-trixie-slim
+FROM node:26.15.1-trixie-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -41,6 +41,6 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # node:26 images do not ship corepack, so it comes from npm at a pinned version.
-RUN npm install -g corepack@0.36.0 && corepack enable
+RUN npm install -g corepack@0.37.0 && corepack enable
 
 WORKDIR /workspace
