@@ -73,8 +73,8 @@ interface StoredSettingsRecoveryProps {
 // and can replace it with empty settings after confirming. There is no import here: an import
 // merges into the current settings and saves, which would be a reset by another name.
 //
-// The side panel does not watch storage, so a reset made in another open side panel shows here
-// only after a reload.
+// A reset made in another open side panel reaches this one through the store's change
+// notification, which replaces this screen with the rules.
 export default function StoredSettingsRecovery({ error, onReset }: StoredSettingsRecoveryProps) {
   const [resetting, setResetting] = useState(false);
   const [notice, setNotice] = useState<{ id: number; title: string; description: string } | null>(null);

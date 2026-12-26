@@ -314,6 +314,201 @@ describe('useTintSettings', () => {
     expect(result.current.settings).toBe(retry);
   });
 
+  describe('changes saved elsewhere', () => {
+    // Holds one stored value and notifies every watcher of each save, as browser.storage does.
+    function sharedStore() {
+      let stored = noSettings();
+      const listeners: ((settings: TintSettings) => void)[] = [];
+      return makeStore({
+        load: async () => stored,
+        save: async (next) => {
+          stored = next;
+          for (const listener of listeners) listener(next);
+        },
+        watch: (onChange) => {
+          listeners.push(onChange);
+        },
+      });
+    }
+
+    // A store whose notifications the test sends by hand.
+    function watchedStore(overrides: Partial<SettingsStore> = {}) {
+      let onChange!: (settings: TintSettings) => void;
+      let onError!: (error: unknown) => void;
+      const store = makeStore({
+        watch: (change, error) => {
+          onChange = change;
+          onError = error;
+        },
+        ...overrides,
+      });
+      return {
+        store,
+        change: (next: TintSettings) => act(() => onChange(next)),
+        refuse: (error: unknown) => act(() => onError(error)),
+      };
+    }
+
+    const patterns = (settings: TintSettings) => settings.projectRules.map((rule) => rule.pattern);
+
+    it('keeps both rules when two hooks sharing a store add one each in turn', async () => {
+      const store = sharedStore();
+      const first = renderHook(() => useTintSettings(store));
+      const second = renderHook(() => useTintSettings(store));
+      await waitFor(() => expect(second.result.current.status).toBe('ready'));
+
+      for (const [hook, pattern] of [
+        [first, 'alpha'],
+        [second, 'beta'],
+      ] as const) {
+        await act(async () => {
+          const { settings, save } = hook.result.current;
+          save(settings.addRule(ProjectRule.create('exact', pattern)));
+        });
+      }
+
+      expect(patterns(await store.load())).toEqual(['alpha', 'beta']);
+      expect(patterns(first.result.current.settings)).toEqual(['alpha', 'beta']);
+      expect(patterns(second.result.current.settings)).toEqual(['alpha', 'beta']);
+    });
+
+    it('does not go back to an older value notified while saves are pending, and re-reads once they settle', async () => {
+      const writes = [deferred<void>(), deferred<void>()];
+      const queue = [...writes];
+      const load = vi.fn(async () => noSettings());
+      const { store, change } = watchedStore({ load, save: () => queue.shift()!.promise });
+      const { result } = renderHook(() => useTintSettings(store));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+      load.mockResolvedValue(withRule('stored'));
+
+      const latest = withRule('second');
+      act(() => result.current.save(withRule('first')));
+      act(() => result.current.save(latest));
+      change(withRule('first'));
+      expect(result.current.settings).toBe(latest);
+
+      await act(async () => writes[0]!.resolve(undefined));
+      expect(result.current.settings).toBe(latest);
+      expect(load).toHaveBeenCalledTimes(1);
+
+      await act(async () => writes[1]!.resolve(undefined));
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(patterns(result.current.settings)).toEqual(['stored']);
+    });
+
+    it('fails with the error of an unreadable value and becomes ready again with a readable one', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const error = new StoredSettingsError({ reason: 'not-settings' }, 'broken');
+      const { store, change, refuse } = watchedStore();
+      const { result } = renderHook(() => useTintSettings(store));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+
+      refuse(error);
+      expect(result.current.status).toBe('failed');
+      expect(result.current.loadError).toBe(error);
+      expect(log).toHaveBeenCalledWith('[gcp-console-tint] settings change unreadable', error);
+
+      const repaired = withRule('repaired');
+      change(repaired);
+      expect(result.current.status).toBe('ready');
+      expect(result.current.loadError).toBeUndefined();
+      expect(result.current.settings).toBe(repaired);
+    });
+
+    it('ignores notifications and does not re-read after unmount', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const write = deferred<void>();
+      const load = vi.fn(async () => noSettings());
+      const { store, change, refuse } = watchedStore({ load, save: () => write.promise });
+      const { result, unmount } = renderHook(() => useTintSettings(store));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+      act(() => result.current.save(withRule('edit')));
+      // Skipped while the save is pending, which would call for a re-read.
+      change(withRule('skipped'));
+
+      unmount();
+      await act(async () => write.resolve(undefined));
+      change(withRule('late'));
+      refuse(new StoredSettingsError({ reason: 'not-settings' }, null));
+
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(log).not.toHaveBeenCalled();
+    });
+
+    it('drops a re-read overtaken by a save and reads again once that save settles', async () => {
+      const writes = [deferred<void>(), deferred<void>()];
+      const queue = [...writes];
+      const overtaken = deferred<TintSettings>();
+      const load = vi.fn<SettingsStore['load']>().mockResolvedValue(noSettings());
+      const { store, change } = watchedStore({ load, save: () => queue.shift()!.promise });
+      const { result } = renderHook(() => useTintSettings(store));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+      load.mockReturnValueOnce(overtaken.promise).mockResolvedValue(withRule('stored'));
+
+      act(() => result.current.save(withRule('first')));
+      change(withRule('elsewhere'));
+      await act(async () => writes[0]!.resolve(undefined));
+      expect(load).toHaveBeenCalledTimes(2);
+
+      const latest = withRule('second');
+      act(() => result.current.save(latest));
+      await act(async () => overtaken.resolve(withRule('overtaken')));
+      expect(result.current.settings).toBe(latest);
+
+      await act(async () => writes[1]!.resolve(undefined));
+      expect(load).toHaveBeenCalledTimes(3);
+      expect(patterns(result.current.settings)).toEqual(['stored']);
+    });
+
+    it.each(['resolves', 'rejects'] as const)(
+      'keeps a value notified before the first load when that load %s later',
+      async (outcome) => {
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const firstLoad = deferred<TintSettings>();
+        const { store, change } = watchedStore({ load: () => firstLoad.promise });
+        const { result } = renderHook(() => useTintSettings(store));
+
+        const notified = withRule('notified');
+        change(notified);
+        await act(async () => {
+          if (outcome === 'resolves') firstLoad.resolve(withRule('older'));
+          else firstLoad.reject(new Error('read failed'));
+        });
+
+        expect(result.current.status).toBe('ready');
+        expect(result.current.settings).toBe(notified);
+        expect(log).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['a storage failure', new Error('storage unavailable'), 'ready', '[gcp-console-tint] settings reload failed'],
+      [
+        'an unreadable value',
+        new StoredSettingsError({ reason: 'not-settings' }, null),
+        'failed',
+        '[gcp-console-tint] settings change unreadable',
+      ],
+    ] as const)('handles a re-read that meets %s', async (_name, error, status, message) => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const write = deferred<void>();
+      const load = vi.fn<SettingsStore['load']>().mockResolvedValueOnce(noSettings()).mockRejectedValue(error);
+      const { store, change } = watchedStore({ load, save: () => write.promise });
+      const { result } = renderHook(() => useTintSettings(store));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+
+      const edit = withRule('edit');
+      act(() => result.current.save(edit));
+      change(withRule('elsewhere'));
+      await act(async () => write.resolve(undefined));
+
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(result.current.status).toBe(status);
+      expect(result.current.settings).toBe(edit);
+      expect(log).toHaveBeenCalledWith(message, error);
+    });
+  });
+
   describe('loadSaved', () => {
     it.each(['resolves', 'rejects'] as const)(
       'leaves settings and status alone while the read is pending and after it %s, without holding up a later save',

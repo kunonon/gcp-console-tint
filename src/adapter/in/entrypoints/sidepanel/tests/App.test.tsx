@@ -1900,24 +1900,22 @@ describe('App', () => {
     expect(reloaded.projectRules[0]!.settings.topBar.height.toPixels()).toBe(19);
   });
 
-  it('loads settings once on mount; external storage changes made afterward are not reflected in the UI (no live storage.onChanged listener, unlike content.ts)', async () => {
+  it('reflects settings saved elsewhere after mount, and leaves the detail page when its rule is deleted there', async () => {
+    const user = userEvent.setup();
     render(<App settingsStore={new SettingsStoreImpl()} />);
     await screen.findByRole('button', { name: 'Add rule' });
+    // Another window's side panel writes through a store of its own.
+    const elsewhere = new SettingsStoreImpl();
 
-    // Simulate another tab/window (or content.ts's own writes) changing storage after this
-    // sidepanel instance has already completed its one-time load.
-    await fakeBrowser.storage.local.set({
-      tintSettings: {
-        schemaVersion: CURRENT_VERSION,
-        projectRules: [{ id: 'external', pattern: 'from-elsewhere', settings: { topBarColor: '#334455' } }],
-      },
-    });
+    await act(() => elsewhere.save(new TintSettings([DomainProjectRule.create('exact', 'from-elsewhere')], 'auto')));
+    expect(getAllRuleRows()).toHaveLength(1);
 
-    // Give any (hypothetical) listener a chance to fire; App registers none, so nothing changes.
-    await flush();
+    await user.click(within(getRuleRow('from-elsewhere')).getByRole('button', { name: 'Edit' }));
+    await screen.findByRole('button', { name: 'Back' });
+    await act(() => elsewhere.save(new TintSettings([], 'auto')));
 
+    expect(await screen.findByRole('button', { name: 'Add rule' })).toBeTruthy();
     expect(screen.queryByText('from-elsewhere')).toBeNull();
-    expect(getAllRuleRows()).toHaveLength(0);
   });
 
   describe('Rules', () => {
@@ -3701,7 +3699,9 @@ describe('App', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       await user.click(screen.getByRole('button', { name: 'Export' }));
       await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(2));
-      expect(load).toHaveBeenCalledTimes(3);
+      // One read per Export, and one after the import's save: its own change notification arrived
+      // while the save was pending, so the panel read storage again once the queue was empty.
+      expect(load).toHaveBeenCalledTimes(4);
       expect(screen.getByRole('status').textContent).toBe('Backup readyPrepared a backup of 2 saved rules.');
     });
 
