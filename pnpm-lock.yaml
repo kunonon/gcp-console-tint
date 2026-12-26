@@ -185,6 +185,7 @@ overrides:
   react-aria: 3.52.1
   react-aria-components: 1.21.1
   react-stately: 3.50.0
+  readdir-glob>minimatch: ^11.0.8
 
 importers:
 
@@ -1809,10 +1810,6 @@ packages:
   many-keys-map@3.0.3:
     resolution: {integrity: sha512-1DiZmDHPXMBgMRjeUtHy1q1VYmeJscHxhIAexX9z/zjRMP80+0ETuPfssi8z+kMY4DwUgsKuHqpjxgmeA9gBNA==}
     engines: {node: '>=18'}
-
-  minimatch@10.2.6:
-    resolution: {integrity: sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A==}
-    engines: {node: 18 || 20 || >=22}
 
   minimatch@11.0.12:
     resolution: {integrity: sha512-dGyog28vhmnAFXZovYZ1g2HRZoWBXiVSkNSttBGkPU/1u33JN7ZX/iY+xsXbrDcTkkFfeG9kLrJ89IuHZvoxRg==}
@@ -3853,10 +3850,6 @@ snapshots:
 
   many-keys-map@3.0.3: {}
 
-  minimatch@10.2.6:
-    dependencies:
-      brace-expansion: 5.1.4
-
   minimatch@11.0.12:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.0
@@ -4081,7 +4074,7 @@ snapshots:
 
   readdir-glob@3.0.0:
     dependencies:
-      minimatch: 10.2.6
+      minimatch: 11.0.12
 
   readdirp@5.1.1: {}
 

@@ -26,3 +26,9 @@ overrides:
   react-aria: 3.52.1
   react-aria-components: 1.21.1
   react-stately: 3.50.0
+  # Dev-only, via webdriverio > archiver > readdir-glob. readdir-glob 3.x asks for minimatch 10,
+  # which has no release fixing GHSA-g3hv-75wg-m249 (fixed in 11.0.1) or GHSA-c859-jr93-m5j4
+  # (fixed in 11.0.8). readdir-glob 4 asks for minimatch 11, but archiver 8 still depends on
+  # readdir-glob 3. Remove once archiver depends on readdir-glob 4 or later, and check that
+  # `pnpm why minimatch` still shows nothing below 11.0.8.
+  readdir-glob>minimatch: ^11.0.8
