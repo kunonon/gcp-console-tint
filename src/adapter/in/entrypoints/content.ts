@@ -44,7 +44,7 @@ export default defineContentScript({
     // every animation would also stop the stripes' and height's transitions.
     const fade = (element: Element) => element.animate({ [FADE_PROPERTY]: [0, 1] }, { duration: 300, easing: 'ease' });
     // The knots each bar last faded from and to. Applying the same fill again (a storage write for
-    // another rule, a second locationchange for the same project) keeps that fade running instead of
+    // another rule, a navigation that stays on the same project) keeps that fade running instead of
     // restarting it from the knots it has reached, as a <color> transition to an unchanged value
     // would.
     type Fade = { to: string; from: string[] | undefined };
@@ -273,11 +273,16 @@ export default defineContentScript({
 
     // GCP Console is an SPA: the `?project=` query param can change without a full page
     // reload. Re-resolve and re-apply against the last known settings whenever that happens.
-    // Resolve against the event's newUrl, NOT window.location: WXT dispatches this from the
-    // Navigation API's `navigate` event, which fires before the navigation commits, so
-    // window.location still points at the old URL at that moment.
-    ctx.addEventListener(window, 'wxt:locationchange', (event) => {
-      applySettings(lastSettings, event.newUrl);
-    });
+    // With the Navigation API, wait for `currententrychange`, which fires once the new URL is
+    // committed. `navigate` (what WXT's `wxt:locationchange` forwards) also fires for downloads and
+    // for navigations that are cancelled or never commit, which leave the page where it was.
+    if (window.navigation) {
+      ctx.addEventListener(window.navigation, 'currententrychange', () => applySettings(lastSettings));
+    } else {
+      // Without it, WXT polls window.location and reports the URL it saw as event.newUrl.
+      ctx.addEventListener(window, 'wxt:locationchange', (event) => {
+        applySettings(lastSettings, event.newUrl);
+      });
+    }
   },
 });

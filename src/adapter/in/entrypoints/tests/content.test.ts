@@ -87,7 +87,8 @@ interface TintSettings {
 // fixtures are current-schema data that no migration step touches.
 const CURRENT_VERSION = '0.5.0';
 
-// Our main() reads `ctx.addEventListener` to subscribe to WXT's `wxt:locationchange` event, and
+// Our main() reads `ctx.addEventListener` to subscribe to URL changes (the Navigation API's
+// `currententrychange`, or WXT's `wxt:locationchange` where that API is missing, as in jsdom), and
 // `ctx.onInvalidated` to stop watching the page. The real ContentScriptContext is only constructed
 // by WXT's entrypoint wrapper (not present when importing content.ts directly in tests), so we
 // provide a minimal fake here: addEventListener forwards to the target's native one, and
@@ -176,8 +177,8 @@ function setLocation(url: string) {
   window.history.pushState({}, '', url);
 }
 
-// Mirrors WXT's WxtLocationChangeEvent payload: the handler must read the project id from
-// event.newUrl (the real event fires before window.location is committed).
+// Mirrors WXT's WxtLocationChangeEvent payload, for the path without the Navigation API: the
+// handler reads the project id from event.newUrl.
 function triggerLocationChange(newUrl: string = location.href) {
   const event = new Event('wxt:locationchange') as Event & { newUrl: URL };
   event.newUrl = new URL(newUrl, location.origin);
@@ -993,6 +994,82 @@ describe('content script', () => {
     triggerLocationChange('/?project=my-project');
 
     expect(hexOrRgb('#222222')).toContain(getElements().bar.style.backgroundColor);
+  });
+
+  describe('with the Navigation API', () => {
+    let navigation: EventTarget;
+
+    beforeEach(() => {
+      navigation = new EventTarget();
+      vi.stubGlobal('navigation', navigation);
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    async function runOnAlpha() {
+      const rule = (pattern: string, color: string) => ({
+        id: pattern,
+        matchType: 'exact' as const,
+        pattern,
+        settings: { topBar: { color: { paletteId: null, custom: solid(color) } } },
+      });
+      await fakeBrowser.storage.local.set(
+        tintSettings({ projectRules: [rule('alpha', '#111111'), rule('beta', '#222222')] }),
+      );
+      setLocation('/?project=alpha');
+      runContentScript();
+      await flush();
+      expect(hexOrRgb('#111111')).toContain(getElements().bar.style.backgroundColor);
+    }
+
+    // Updates window.location first, as the browser has by the time it fires the event.
+    function commitNavigation(url: string) {
+      setLocation(url);
+      navigation.dispatchEvent(new Event('currententrychange'));
+    }
+
+    it('keeps the tint when a download fires navigate without changing the URL', async () => {
+      await runOnAlpha();
+      const { bar, styleEl } = getElements();
+      const css = styleEl.textContent;
+
+      // What a click on <a download href="blob:..."> fires, plus the event WXT would derive from it.
+      navigation.dispatchEvent(new Event('navigate'));
+      triggerLocationChange(`blob:${location.origin}/0b9c7f0e-download`);
+
+      expect(bar.style.display).not.toBe('none');
+      expect(hexOrRgb('#111111')).toContain(bar.style.backgroundColor);
+      expect(styleEl.textContent).toBe(css);
+    });
+
+    it("applies the new project's color on currententrychange, once the URL is committed", async () => {
+      await runOnAlpha();
+
+      commitNavigation('/?project=beta');
+
+      expect(hexOrRgb('#222222')).toContain(getElements().bar.style.backgroundColor);
+    });
+
+    it('clears the tint on currententrychange to a project no rule matches', async () => {
+      await runOnAlpha();
+
+      commitNavigation('/?project=unknown-project');
+
+      const { bar, styleEl } = getElements();
+      expect(bar.style.display).toBe('none');
+      expect(styleEl.textContent).toBe('');
+    });
+
+    it('stops following currententrychange once the content script is invalidated', async () => {
+      await runOnAlpha();
+
+      invalidateContentScripts();
+      commitNavigation('/?project=beta');
+
+      expect(hexOrRgb('#111111')).toContain(getElements().bar.style.backgroundColor);
+    });
   });
 
   it('resolves colors from each rule\'s own palette independently when the "project" param switches between rules', async () => {
