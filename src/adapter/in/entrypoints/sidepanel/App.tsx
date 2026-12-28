@@ -200,9 +200,9 @@ function App({ settingsStore }: { settingsStore: SettingsStore }) {
     sliding: !settings.projectRules.some((rule) => selected.has(rule.id.toString())),
   });
 
-  // Defensive: if the rule currently open in detail view disappears (there is no UI path to
-  // this today since Delete only acts from the list, but this keeps the view consistent
-  // should that change), fall back to the list instead of rendering a phantom rule's page.
+  // If the rule open in detail view disappears (deleted in another window's side panel; here,
+  // Delete only acts from the list), fall back to the list instead of rendering a phantom rule's
+  // page.
   useEffect(() => {
     if (view.type === 'detail' && !settings.projectRules.some((r) => r.id.equals(view.ruleId))) {
       setView({ type: 'list' });
