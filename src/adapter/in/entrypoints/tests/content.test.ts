@@ -2007,3 +2007,83 @@ describe('fill property registrations', () => {
     expect(getElements().styleEl.textContent).toBe('');
   });
 });
+
+// The content script can run again in a page an earlier run already tinted, as when an updated
+// extension is injected into an open tab.
+describe('a second run in the same page', () => {
+  let shellRoot: ShadowRoot;
+
+  beforeEach(async () => {
+    shellRoot = renderShellBar();
+    await fakeBrowser.storage.local.set(tintSettingsWithRule({}));
+    setTestProjectLocation();
+  });
+
+  async function run() {
+    runContentScript();
+    await flush();
+  }
+
+  const elementsAdded = () => ({
+    bars: document.querySelectorAll(':root > div').length,
+    styles: document.querySelectorAll(':root > style').length,
+    // The console's own style comes first in the shell root.
+    shellStyles: shellRoot.querySelectorAll('style').length - 1,
+  });
+
+  const rules = () => [
+    ...Array.from(document.querySelectorAll(':root > style'), (style) => style.textContent),
+    ...Array.from(shellRoot.querySelectorAll('style'), (style) => style.textContent).slice(1),
+  ];
+
+  it('leaves only one bar and one set of style elements', async () => {
+    await run();
+    invalidateContentScripts();
+    await run();
+
+    expect(elementsAdded()).toEqual({ bars: 1, styles: 2, shellStyles: 1 });
+  });
+
+  it('removes the whole tint on moving to a project no rule matches', async () => {
+    await run();
+    invalidateContentScripts();
+    await run();
+
+    setLocation('/?project=elsewhere');
+    triggerLocationChange();
+
+    expect(getElements().bar.style.display).toBe('none');
+    // The @property registrations stay; the console's rules in the document and the shell root go.
+    expect(rules()).toEqual(['', expect.stringContaining('@property'), '']);
+    expect(elementsAdded()).toEqual({ bars: 1, styles: 2, shellStyles: 1 });
+  });
+
+  it('removes the shell style when the settings are empty by then', async () => {
+    await run();
+    invalidateContentScripts();
+    await fakeBrowser.storage.local.clear();
+    await run();
+
+    expect(getElements().bar.style.display).toBe('none');
+    expect(elementsAdded()).toEqual({ bars: 1, styles: 2, shellStyles: 0 });
+  });
+
+  it('gets no shell style back from the invalidated run when the settings change', async () => {
+    await run();
+    invalidateContentScripts();
+    shellRoot.querySelectorAll('style')[1]?.remove();
+
+    await fakeBrowser.storage.local.set(tintSettingsWithRule({ topBar: { height: 8 } }));
+    await flush();
+
+    expect(elementsAdded().shellStyles).toBe(0);
+  });
+
+  // The shell root is left out: without the callback, the earlier run still watches it.
+  it('leaves only one bar and one set of document styles when the first run was never invalidated', async () => {
+    await run();
+    await run();
+
+    expect(elementsAdded()).toMatchObject({ bars: 1, styles: 2 });
+  });
+});

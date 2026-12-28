@@ -12,6 +12,11 @@ import {
   KNOT_PROPERTIES,
 } from '../fill-css';
 
+// Marks every element the script adds to the page, so that a later run can find and remove what an
+// earlier one left there. The earlier run may be another version of the extension, so the name must
+// never change.
+const MARKER = 'data-gcp-console-tint';
+
 export default defineContentScript({
   matches: ['https://console.cloud.google.com/*'],
   main(ctx) {
@@ -58,7 +63,13 @@ export default defineContentScript({
       return { next: { to, from: painted() }, fresh: true };
     };
 
-    const bar = document.createElement('div');
+    const createMarked = <K extends keyof HTMLElementTagNameMap>(tagName: K) => {
+      const element = document.createElement(tagName);
+      element.setAttribute(MARKER, '');
+      return element;
+    };
+
+    const bar = createMarked('div');
     bar.style.position = 'fixed';
     bar.style.top = '0';
     bar.style.left = '0';
@@ -73,16 +84,13 @@ export default defineContentScript({
     bar.style.backgroundSize = 'auto';
     bar.style.backgroundImage = FILL_IMAGE;
     if (animate) bar.style.transition = `${colorTransitions}, height 200ms ease`;
-    document.documentElement.appendChild(bar);
 
-    const platformBarStyle = document.createElement('style');
-    document.documentElement.appendChild(platformBarStyle);
+    const platformBarStyle = createMarked('style');
 
     // The @property registrations, in their own element because platformBarStyle is emptied when no
     // rule matches, while the top bar's inline properties need the registrations all the time.
-    const fillPropertyStyle = document.createElement('style');
+    const fillPropertyStyle = createMarked('style');
     fillPropertyStyle.textContent = FILL_PROPERTY_RULES;
-    document.documentElement.appendChild(fillPropertyStyle);
 
     // Pages in the console's newer shell (Cloud Run's overview, for one) leave #ocb-platform-bar empty
     // and draw the bar in one-cloud-bar-widget, inside the open shadow root of a host in the widget's
@@ -128,7 +136,7 @@ export default defineContentScript({
         if (style?.parentNode === root ? style.textContent === shellCss : shellCss === '') continue;
         if (repair && !repairAllowed()) continue;
         if (style === undefined) {
-          const created = document.createElement('style');
+          const created = createMarked('style');
           created.textContent = shellCss;
           shellStyles.set(root, created);
           root.append(created);
@@ -232,7 +240,12 @@ export default defineContentScript({
     const emptySettings = new TintSettings([], TintSettings.DEFAULT_THEME);
     let lastSettings: TintSettings = emptySettings;
 
+    // Set on invalidation. The storage listener and a pending load() outlive it, and applying their
+    // settings would put a shell style back after a newer run has removed it.
+    let invalidated = false;
+
     const applySettings = (settings: TintSettings, url: URL = new URL(location.href)) => {
+      if (invalidated) return;
       lastSettings = settings;
       const projectId = url.searchParams.get('project');
       const project = settings.resolveProjectSettings(projectId ?? undefined);
@@ -248,9 +261,19 @@ export default defineContentScript({
       applyProjectSettings(project);
     };
 
+    // A content script that runs again in the same page (after an extension update or reload) finds
+    // the elements of the earlier run still there, and that run may never get to remove them itself.
+    for (const root of [document, ...shellRoots()]) {
+      for (const element of root.querySelectorAll(`[${MARKER}]`)) element.remove();
+    }
+    document.documentElement.append(bar, platformBarStyle, fillPropertyStyle);
+
     applySettings(emptySettings);
     shellObserver.observe(document.documentElement, { childList: true, subtree: true });
-    ctx.onInvalidated(() => shellObserver.disconnect());
+    ctx.onInvalidated(() => {
+      invalidated = true;
+      shellObserver.disconnect();
+    });
 
     // Composition root for this entrypoint: the content script owns its store instance.
     const settingsStore = new SettingsStoreImpl();
