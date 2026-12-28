@@ -1581,7 +1581,7 @@ describe('App', () => {
     expect(heightInput.classList.contains('outlined-control')).toBe(true);
   });
 
-  it('emptying the Top bar Height input is ignored: the previous valid value is kept in storage (valueAsNumber is NaN for an empty number input, which fails the Number.isFinite guard)', async () => {
+  it('emptying the Top bar Height input saves nothing: the previous valid value is kept in storage', async () => {
     const user = userEvent.setup();
     render(<App settingsStore={new SettingsStoreImpl()} />);
     await screen.findByRole('button', { name: 'Add rule' });
@@ -1598,6 +1598,41 @@ describe('App', () => {
 
     // No save happens for the empty value, so the last valid value remains in storage.
     expect((await getStoredSettings()).projectRules[0]!.settings.topBar.height).toBe(15);
+  });
+
+  it('Top bar: the Height input can be emptied and retyped, and the retyped height is saved', async () => {
+    const user = userEvent.setup();
+    render(<App settingsStore={new SettingsStoreImpl()} />);
+    await screen.findByRole('button', { name: 'Add rule' });
+    await addRule(user, 'my-project');
+    await openRuleDetail(user, 'my-project');
+
+    const heightInput = within(getCard('Top bar')).getByLabelText('Top bar height') as HTMLInputElement;
+    await user.click(heightInput);
+    await user.keyboard('{Backspace}');
+    expect(heightInput.value).toBe('');
+    await user.keyboard('20');
+    expect(heightInput.value).toBe('20');
+
+    await waitFor(async () => {
+      expect((await getStoredSettings()).projectRules[0]!.settings.topBar.height).toBe(20);
+    });
+  });
+
+  it("an unfinished Top bar Height does not carry over to another rule's detail page", async () => {
+    const user = userEvent.setup();
+    render(<App settingsStore={new SettingsStoreImpl()} />);
+    await screen.findByRole('button', { name: 'Add rule' });
+    await addRule(user, 'alpha');
+    await addRule(user, 'beta');
+
+    await openRuleDetail(user, 'alpha');
+    await user.clear(within(getCard('Top bar')).getByLabelText('Top bar height'));
+    await goBack(user);
+    await openRuleDetail(user, 'beta');
+
+    const heightInput = within(getCard('Top bar')).getByLabelText('Top bar height') as HTMLInputElement;
+    expect(heightInput.value).toBe('4');
   });
 
   it('Top bar: the Stripes switch toggles topBar.stripes in storage', async () => {
