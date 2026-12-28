@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Checkbox, Input, Switch, Tabs, Tooltip } from '@heroui/react';
+import { Alert, Button, Card, Checkbox, Input, type PressEvent, Switch, Tabs, Tooltip } from '@heroui/react';
 import { useEffect, useRef, useState } from 'react';
 import { Color } from '../../../../domain/color';
 import type { Fill } from '../../../../domain/gradient';
@@ -149,8 +149,8 @@ function ArrowLeftIcon() {
 // Moves focus once React has committed the update in hand, for a control that update removes:
 // left alone, focus would fall back to <body>. Requested in the event handler, the frame runs
 // before react-aria's own focus restore, which then finds focus already placed and leaves it.
-function focusAfterCommit(selector: string) {
-  requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus());
+function focusAfterCommit(selector: string, options?: FocusOptions) {
+  requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus(options));
 }
 
 // Wraps an icon-only Button in a HeroUI Tooltip that shows `label` on hover. Tooltip.Trigger
@@ -298,8 +298,14 @@ function App({ settingsStore }: { settingsStore: SettingsStore }) {
 
   // Delete is confirm-gated via DeleteConfirmPopover (anchored to the row's Delete button);
   // this handler is only ever invoked from that popover's confirm action.
-  const handleDeleteRule = (id: ProjectRuleId) => {
+  // The row, and with it the Delete button focus was on, goes away: focus goes to Add rule. A
+  // mouse, touch or pen user keeps their place in a long list; a keyboard or screen reader
+  // ('virtual') user is scrolled to where focus went.
+  const handleDeleteRule = (id: ProjectRuleId, { pointerType }: PressEvent) => {
     save(settings.removeRule(id));
+    focusAfterCommit('button[aria-label="Add rule"]', {
+      preventScroll: pointerType !== 'keyboard' && pointerType !== 'virtual',
+    });
   };
 
   const selectedRules = settings.projectRules.filter((rule) => selected.has(rule.id.toString()));
@@ -361,6 +367,7 @@ function App({ settingsStore }: { settingsStore: SettingsStore }) {
   // so storage never passes through an intermediate state with a dangling paletteId.
   const handleRemoveColor = (id: PaletteEntryId) => {
     updateCurrent((ps) => ps.removePaletteEntry(id));
+    focusAfterCommit('button[aria-label="Add color"]');
   };
 
   const currentRule = view.type === 'detail' ? settings.projectRules.find((r) => r.id.equals(view.ruleId)) : undefined;
@@ -396,7 +403,12 @@ function App({ settingsStore }: { settingsStore: SettingsStore }) {
               size="sm"
               aria-label="Back"
               className="shrink-0"
-              onPress={() => setView({ type: 'list', back: true })}
+              onPress={() => {
+                setView({ type: 'list', back: true });
+                // A rule id is any string an import brought in, hence the escape.
+                const row = `[data-rule-id="${CSS.escape(view.ruleId.toString())}"]`;
+                focusAfterCommit(`${row} button[aria-label="Edit"]`);
+              }}
             >
               <ArrowLeftIcon />
             </Button>
@@ -828,6 +840,7 @@ function App({ settingsStore }: { settingsStore: SettingsStore }) {
                             key={rule.id.toString()}
                             ref={reorder.rowRef(rule.id.toString())}
                             data-rule-row
+                            data-rule-id={rule.id.toString()}
                             data-select-row
                             className="relative flex min-h-8 items-center gap-2"
                             {...selectHint.rowProps}
@@ -876,7 +889,10 @@ function App({ settingsStore }: { settingsStore: SettingsStore }) {
                                 size="sm"
                                 aria-label="Edit"
                                 className="shrink-0"
-                                onPress={() => setView({ type: 'detail', ruleId: rule.id })}
+                                onPress={() => {
+                                  setView({ type: 'detail', ruleId: rule.id });
+                                  focusAfterCommit('button[aria-label="Back"]');
+                                }}
                               >
                                 <PencilIcon />
                               </Button>
@@ -899,7 +915,7 @@ function App({ settingsStore }: { settingsStore: SettingsStore }) {
                               itemsLabel="Rule to delete"
                               confirmLabel="Delete"
                               tooltipLabel="Delete"
-                              onConfirm={() => handleDeleteRule(rule.id)}
+                              onConfirm={(event) => handleDeleteRule(rule.id, event)}
                             >
                               <Button isIconOnly variant="outline" size="sm" aria-label="Delete" className="shrink-0">
                                 <TrashIcon />
