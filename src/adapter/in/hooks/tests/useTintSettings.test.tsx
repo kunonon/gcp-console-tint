@@ -331,21 +331,36 @@ describe('useTintSettings', () => {
       });
     }
 
-    // A store whose notifications the test sends by hand.
-    function watchedStore(overrides: Partial<SettingsStore> = {}) {
+    // A store whose notifications the test sends by hand. Its load() answers with the persisted
+    // value: what was last saved, or what `change` wrote as another window would.
+    function watchedStore(save: SettingsStore['save'] = async () => {}) {
+      let stored = noSettings();
       let onChange!: (settings: TintSettings) => void;
       let onError!: (error: unknown) => void;
+      const load = vi.fn<SettingsStore['load']>(async () => stored);
       const store = makeStore({
+        load,
+        save: async (next) => {
+          await save(next);
+          stored = next;
+        },
         watch: (change, error) => {
           onChange = change;
           onError = error;
         },
-        ...overrides,
       });
       return {
         store,
-        change: (next: TintSettings) => act(() => onChange(next)),
-        refuse: (error: unknown) => act(() => onError(error)),
+        load,
+        stored: () => stored,
+        // Delivers a notification without touching the persisted value, as a late one does.
+        notify: (value: TintSettings) => act(async () => onChange(value)),
+        change: (next: TintSettings) =>
+          act(async () => {
+            stored = next;
+            onChange(next);
+          }),
+        refuse: (error: unknown) => act(async () => onError(error)),
       };
     }
 
@@ -372,19 +387,50 @@ describe('useTintSettings', () => {
       expect(patterns(second.result.current.settings)).toEqual(['alpha', 'beta']);
     });
 
-    it('does not go back to an older value notified while saves are pending, and re-reads once they settle', async () => {
-      const writes = [deferred<void>(), deferred<void>()];
-      const queue = [...writes];
-      const load = vi.fn(async () => noSettings());
-      const { store, change } = watchedStore({ load, save: () => queue.shift()!.promise });
+    it('reads storage on a notification instead of applying the value it carries', async () => {
+      const { store, load, change, notify } = watchedStore();
       const { result } = renderHook(() => useTintSettings(store));
       await waitFor(() => expect(result.current.status).toBe('ready'));
-      load.mockResolvedValue(withRule('stored'));
+
+      await change(withRule('elsewhere'));
+      expect(patterns(result.current.settings)).toEqual(['elsewhere']);
+
+      await notify(withRule('outdated'));
+      expect(patterns(result.current.settings)).toEqual(['elsewhere']);
+      expect(load).toHaveBeenCalledTimes(3);
+    });
+
+    it('keeps both edits when an outdated notification arrives after two saves and an edit follows at once', async () => {
+      const { store, stored, notify } = watchedStore();
+      const { result } = renderHook(() => useTintSettings(store));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+      const add = (pattern: string) => {
+        const { settings, save } = result.current;
+        save(settings.addRule(ProjectRule.create('exact', pattern)));
+      };
+
+      await act(async () => add('alpha'));
+      const afterFirst = stored();
+      await act(async () => add('beta'));
+
+      await notify(afterFirst);
+      await act(async () => add('gamma'));
+
+      expect(patterns(stored())).toEqual(['alpha', 'beta', 'gamma']);
+      expect(patterns(result.current.settings)).toEqual(['alpha', 'beta', 'gamma']);
+    });
+
+    it('does not read while saves are pending, and reads once they settle', async () => {
+      const writes = [deferred<void>(), deferred<void>()];
+      const queue = [...writes];
+      const { store, load, notify } = watchedStore(() => queue.shift()!.promise);
+      const { result } = renderHook(() => useTintSettings(store));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
 
       const latest = withRule('second');
       act(() => result.current.save(withRule('first')));
       act(() => result.current.save(latest));
-      change(withRule('first'));
+      await notify(withRule('first'));
       expect(result.current.settings).toBe(latest);
 
       await act(async () => writes[0]!.resolve(undefined));
@@ -393,93 +439,133 @@ describe('useTintSettings', () => {
 
       await act(async () => writes[1]!.resolve(undefined));
       expect(load).toHaveBeenCalledTimes(2);
-      expect(patterns(result.current.settings)).toEqual(['stored']);
+      expect(patterns(result.current.settings)).toEqual(['second']);
     });
 
-    it('fails with the error of an unreadable value and becomes ready again with a readable one', async () => {
+    it('fails when the re-read meets an unreadable value and becomes ready again with a readable one', async () => {
       const log = vi.spyOn(console, 'error').mockImplementation(() => {});
       const error = new StoredSettingsError({ reason: 'not-settings' }, 'broken');
-      const { store, change, refuse } = watchedStore();
+      const { store, load, change, refuse } = watchedStore();
       const { result } = renderHook(() => useTintSettings(store));
       await waitFor(() => expect(result.current.status).toBe('ready'));
 
-      refuse(error);
+      load.mockRejectedValueOnce(error);
+      await refuse(error);
       expect(result.current.status).toBe('failed');
       expect(result.current.loadError).toBe(error);
       expect(log).toHaveBeenCalledWith('[gcp-console-tint] settings change unreadable', error);
 
-      const repaired = withRule('repaired');
-      change(repaired);
+      await change(withRule('repaired'));
       expect(result.current.status).toBe('ready');
       expect(result.current.loadError).toBeUndefined();
-      expect(result.current.settings).toBe(repaired);
+      expect(patterns(result.current.settings)).toEqual(['repaired']);
+    });
+
+    it('stays ready on an outdated unreadable-value notification', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { store, load, refuse } = watchedStore();
+      const { result } = renderHook(() => useTintSettings(store));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+
+      await refuse(new StoredSettingsError({ reason: 'not-settings' }, 'broken'));
+
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(result.current.status).toBe('ready');
+      expect(result.current.loadError).toBeUndefined();
+      expect(log).not.toHaveBeenCalled();
     });
 
     it('ignores notifications and does not re-read after unmount', async () => {
       const log = vi.spyOn(console, 'error').mockImplementation(() => {});
       const write = deferred<void>();
-      const load = vi.fn(async () => noSettings());
-      const { store, change, refuse } = watchedStore({ load, save: () => write.promise });
+      const { store, load, change, refuse } = watchedStore(() => write.promise);
       const { result, unmount } = renderHook(() => useTintSettings(store));
       await waitFor(() => expect(result.current.status).toBe('ready'));
       act(() => result.current.save(withRule('edit')));
       // Skipped while the save is pending, which would call for a re-read.
-      change(withRule('skipped'));
+      await change(withRule('skipped'));
 
       unmount();
       await act(async () => write.resolve(undefined));
-      change(withRule('late'));
-      refuse(new StoredSettingsError({ reason: 'not-settings' }, null));
+      await change(withRule('late'));
+      await refuse(new StoredSettingsError({ reason: 'not-settings' }, null));
 
       expect(load).toHaveBeenCalledTimes(1);
       expect(log).not.toHaveBeenCalled();
     });
 
-    it('drops a re-read overtaken by a save and reads again once that save settles', async () => {
-      const writes = [deferred<void>(), deferred<void>()];
-      const queue = [...writes];
-      const overtaken = deferred<TintSettings>();
-      const load = vi.fn<SettingsStore['load']>().mockResolvedValue(noSettings());
-      const { store, change } = watchedStore({ load, save: () => queue.shift()!.promise });
-      const { result } = renderHook(() => useTintSettings(store));
-      await waitFor(() => expect(result.current.status).toBe('ready'));
-      load.mockReturnValueOnce(overtaken.promise).mockResolvedValue(withRule('stored'));
+    it.each(['while saves were pending', 'with no save pending'] as const)(
+      'drops a re-read overtaken by a save and reads again once it settles, for a notification received %s',
+      async (when) => {
+        const writes = [deferred<void>(), deferred<void>()];
+        const queue = [...writes];
+        const overtaken = deferred<TintSettings>();
+        const { store, load, notify } = watchedStore(() => queue.shift()!.promise);
+        const { result } = renderHook(() => useTintSettings(store));
+        await waitFor(() => expect(result.current.status).toBe('ready'));
+        load.mockReturnValueOnce(overtaken.promise);
 
-      act(() => result.current.save(withRule('first')));
-      change(withRule('elsewhere'));
-      await act(async () => writes[0]!.resolve(undefined));
-      expect(load).toHaveBeenCalledTimes(2);
+        if (when === 'while saves were pending') {
+          act(() => result.current.save(withRule('first')));
+          await notify(withRule('elsewhere'));
+          await act(async () => writes[0]!.resolve(undefined));
+        } else {
+          queue.shift();
+          await notify(withRule('elsewhere'));
+        }
+        expect(load).toHaveBeenCalledTimes(2);
 
-      const latest = withRule('second');
-      act(() => result.current.save(latest));
-      await act(async () => overtaken.resolve(withRule('overtaken')));
-      expect(result.current.settings).toBe(latest);
+        const latest = withRule('second');
+        act(() => result.current.save(latest));
+        await act(async () => overtaken.resolve(withRule('overtaken')));
+        expect(result.current.settings).toBe(latest);
 
-      await act(async () => writes[1]!.resolve(undefined));
-      expect(load).toHaveBeenCalledTimes(3);
-      expect(patterns(result.current.settings)).toEqual(['stored']);
-    });
+        await act(async () => writes[1]!.resolve(undefined));
+        expect(load).toHaveBeenCalledTimes(3);
+        expect(patterns(result.current.settings)).toEqual(['second']);
+      },
+    );
 
     it.each(['resolves', 'rejects'] as const)(
-      'keeps a value notified before the first load when that load %s later',
+      'keeps what was read after a notification when the first load %s later',
       async (outcome) => {
         const log = vi.spyOn(console, 'error').mockImplementation(() => {});
         const firstLoad = deferred<TintSettings>();
-        const { store, change } = watchedStore({ load: () => firstLoad.promise });
+        const { store, load, change } = watchedStore();
+        load.mockReturnValueOnce(firstLoad.promise);
         const { result } = renderHook(() => useTintSettings(store));
 
-        const notified = withRule('notified');
-        change(notified);
+        await change(withRule('newer'));
         await act(async () => {
           if (outcome === 'resolves') firstLoad.resolve(withRule('older'));
           else firstLoad.reject(new Error('read failed'));
         });
 
         expect(result.current.status).toBe('ready');
-        expect(result.current.settings).toBe(notified);
+        expect(patterns(result.current.settings)).toEqual(['newer']);
         expect(log).not.toHaveBeenCalled();
       },
     );
+
+    it('does not stay loading when the read that overtook the first load fails', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const error = new Error('storage unavailable');
+      const firstLoad = deferred<TintSettings>();
+      const { store, load, change } = watchedStore();
+      load.mockReturnValueOnce(firstLoad.promise).mockRejectedValueOnce(error);
+      const { result } = renderHook(() => useTintSettings(store));
+
+      await change(withRule('elsewhere'));
+      await act(async () => firstLoad.resolve(noSettings()));
+
+      expect(result.current.status).toBe('failed');
+      expect(result.current.loadError).toBe(error);
+      expect(log).toHaveBeenCalledWith('[gcp-console-tint] settings load failed', error);
+
+      await change(withRule('later'));
+      expect(result.current.status).toBe('ready');
+      expect(patterns(result.current.settings)).toEqual(['later']);
+    });
 
     it.each([
       ['a storage failure', new Error('storage unavailable'), 'ready', '[gcp-console-tint] settings reload failed'],
@@ -492,14 +578,14 @@ describe('useTintSettings', () => {
     ] as const)('handles a re-read that meets %s', async (_name, error, status, message) => {
       const log = vi.spyOn(console, 'error').mockImplementation(() => {});
       const write = deferred<void>();
-      const load = vi.fn<SettingsStore['load']>().mockResolvedValueOnce(noSettings()).mockRejectedValue(error);
-      const { store, change } = watchedStore({ load, save: () => write.promise });
+      const { store, load, change } = watchedStore(() => write.promise);
       const { result } = renderHook(() => useTintSettings(store));
       await waitFor(() => expect(result.current.status).toBe('ready'));
+      load.mockRejectedValue(error);
 
       const edit = withRule('edit');
       act(() => result.current.save(edit));
-      change(withRule('elsewhere'));
+      await change(withRule('elsewhere'));
       await act(async () => write.resolve(undefined));
 
       expect(load).toHaveBeenCalledTimes(2);

@@ -15,10 +15,10 @@ export function useTintSettings(settingsStore: SettingsStore) {
   const saveTail = useRef<Promise<void>>(Promise.resolve());
 
   // Saves queued or in flight. While there are any, what the panel shows is newer than what storage
-  // reports, so change notifications are not applied.
+  // holds, so change notifications do not start a read.
   const pendingSaves = useRef(0);
-  // Bumped by every save and every applied notification: a read started before the latest bump is
-  // stale and its result is dropped.
+  // Bumped by every save and every notification that starts a read: a read started before the latest
+  // bump is stale and its result is dropped.
   const revision = useRef(0);
   // Called when the save queue empties; set by the subscribing effect below.
   const catchUp = useRef<() => void>(() => {});
@@ -28,26 +28,41 @@ export function useTintSettings(settingsStore: SettingsStore) {
   useEffect(() => {
     // watch() has no unsubscribe, so its listeners stay and check this flag instead.
     let cancelled = false;
-    // Whether storage may hold something the panel has not taken in: true until the first value or
-    // failure is taken, and again after a notification is skipped.
+    // Whether storage may hold something the panel has not taken in: true until a read is taken, and
+    // again after a notification.
     let behind = true;
+    // Whether any read has been taken, a value or a failure: until then status is still 'loading'.
+    let answered = false;
     setStatus('loading');
     setLoadError(undefined);
 
     const apply = (next: TintSettings) => {
       behind = false;
+      answered = true;
       setSettings(next);
       setLoadError(undefined);
       setStatus('ready');
     };
     const fail = (error: unknown, message: string) => {
       behind = false;
+      answered = true;
       setLoadError(error);
       setStatus('failed');
       console.error(message, error);
     };
-    const refuse = (error: unknown) => fail(error, '[gcp-console-tint] settings change unreadable');
-    const read = (onError: (error: unknown) => void) => {
+    const reject = (error: unknown) => {
+      // With nothing to keep on screen, any failure has to end 'loading'. This can be a later read
+      // than the first one, when a notification overtook that.
+      if (!answered) {
+        fail(error, '[gcp-console-tint] settings load failed');
+      } else if (error instanceof StoredSettingsError) {
+        fail(error, '[gcp-console-tint] settings change unreadable');
+      } else {
+        // Possibly transient: keep what is shown rather than take the editing screen away.
+        console.error('[gcp-console-tint] settings reload failed', error);
+      }
+    };
+    const read = () => {
       const started = revision.current;
       const isStale = () => cancelled || revision.current !== started;
       settingsStore
@@ -56,35 +71,25 @@ export function useTintSettings(settingsStore: SettingsStore) {
           if (!isStale()) apply(loaded);
         })
         .catch((error) => {
-          if (!isStale()) onError(error);
+          if (!isStale()) reject(error);
         });
     };
-    const receive = (take: () => void) => {
+    // What a notification carries is not used, only the fact of a change: it can arrive after later
+    // saves have settled (Firefox delivers a panel's own that way), so its value, or its error, may
+    // describe something storage no longer holds.
+    const receive = () => {
       if (cancelled) return;
-      if (pendingSaves.current > 0) {
-        behind = true;
-        return;
-      }
+      behind = true;
+      if (pendingSaves.current > 0) return;
       revision.current += 1;
-      take();
+      read();
     };
 
-    settingsStore.watch(
-      (next) => receive(() => apply(next)),
-      (error) => receive(() => refuse(error)),
-    );
+    settingsStore.watch(receive, receive);
     catchUp.current = () => {
-      if (cancelled || !behind) return;
-      read((error) => {
-        if (error instanceof StoredSettingsError) {
-          refuse(error);
-          return;
-        }
-        // Possibly transient: keep what is shown rather than take the editing screen away.
-        console.error('[gcp-console-tint] settings reload failed', error);
-      });
+      if (!cancelled && behind) read();
     };
-    read((error) => fail(error, '[gcp-console-tint] settings load failed'));
+    read();
 
     return () => {
       cancelled = true;
