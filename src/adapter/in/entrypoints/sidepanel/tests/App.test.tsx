@@ -150,6 +150,12 @@ async function closePicker(user: ReturnType<typeof userEvent.setup>) {
   });
 }
 
+// A control that goes away hands its focus on in the next animation frame. A frame requested here
+// runs after that one, so a late move cannot take focus from whatever the test does next.
+async function nextFrame() {
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+}
+
 // Opens a DeleteConfirmPopover by clicking its trigger button (e.g. a row's "Delete", or a
 // palette entry's "Remove color") and returns the opened popover.
 async function openDeleteConfirm(user: ReturnType<typeof userEvent.setup>, trigger: HTMLElement) {
@@ -165,6 +171,7 @@ async function confirmDelete(user: ReturnType<typeof userEvent.setup>, trigger: 
   await waitFor(() => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+  await nextFrame();
 }
 
 function getPaletteSwatch(dialog: HTMLElement, entryLabel: string): HTMLButtonElement {
@@ -253,14 +260,21 @@ async function addRuleWithMatchType(user: ReturnType<typeof userEvent.setup>, ma
   });
 }
 
+// Edit moves focus to Back on the next animation frame. Waiting for that keeps a late frame from
+// taking focus away from whatever the test focuses next.
+async function waitForBackFocus() {
+  const back = await screen.findByRole('button', { name: 'Back' });
+  await waitFor(() => expect(document.activeElement).toBe(back));
+}
+
 async function openRuleDetail(user: ReturnType<typeof userEvent.setup>, pattern: string) {
   await user.click(within(getRuleRow(pattern)).getByRole('button', { name: 'Edit' }));
-  await screen.findByRole('button', { name: 'Back' });
+  await waitForBackFocus();
 }
 
 async function openRuleDetailAt(user: ReturnType<typeof userEvent.setup>, index: number) {
   await user.click(within(getRuleRowAt(index)).getByRole('button', { name: 'Edit' }));
-  await screen.findByRole('button', { name: 'Back' });
+  await waitForBackFocus();
 }
 
 async function goBack(user: ReturnType<typeof userEvent.setup>) {
@@ -268,6 +282,7 @@ async function goBack(user: ReturnType<typeof userEvent.setup>) {
   await waitFor(() => {
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
   });
+  await nextFrame();
 }
 
 // jsdom lays nothing out, so the rule rows are given a layout for the reordering to measure: 36px
@@ -1946,7 +1961,7 @@ describe('App', () => {
     expect(getAllRuleRows()).toHaveLength(1);
 
     await user.click(within(getRuleRow('from-elsewhere')).getByRole('button', { name: 'Edit' }));
-    await screen.findByRole('button', { name: 'Back' });
+    await waitForBackFocus();
     await act(() => elsewhere.save(new TintSettings([], 'auto')));
 
     expect(await screen.findByRole('button', { name: 'Add rule' })).toBeTruthy();
