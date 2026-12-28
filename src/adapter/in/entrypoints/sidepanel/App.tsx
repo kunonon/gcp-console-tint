@@ -283,7 +283,8 @@ function App({ settingsStore }: { settingsStore: SettingsStore }) {
   };
 
   const handlePatternChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const pattern = e.target.value;
+    // Trimmed as in AddRuleModal: an untrimmed exact id never matches, and the list does not show why.
+    const pattern = e.target.value.trim();
     updateCurrentRule((rule) => rule.changePattern(pattern));
   };
 

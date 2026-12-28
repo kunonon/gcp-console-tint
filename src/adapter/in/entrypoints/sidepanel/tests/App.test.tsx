@@ -2061,6 +2061,36 @@ describe('App', () => {
       expect(screen.queryByText('Invalid regular expression')).toBeNull();
     });
 
+    it.each([
+      { matchType: 'exact' as const, label: 'Project ID' },
+      { matchType: 'regex' as const, label: 'Pattern' },
+    ])(
+      'Detail page: pasting surrounding spaces into the $matchType value saves and shows it without them',
+      async ({ matchType, label }) => {
+        const user = userEvent.setup();
+        render(<App settingsStore={new SettingsStoreImpl()} />);
+        await screen.findByRole('button', { name: 'Add rule' });
+
+        await addRuleWithMatchType(user, matchType, 'my-project');
+        await openRuleDetail(user, 'my-project');
+
+        const valueInput = screen.getByLabelText(label) as HTMLInputElement;
+        await user.clear(valueInput);
+        await user.paste('  other-project  ');
+
+        await waitFor(async () => {
+          expect((await getStoredSettings()).projectRules[0]!.pattern).toBe('other-project');
+        });
+        expect(valueInput.value).toBe('other-project');
+
+        // The trimmed value is unchanged here, and the field must still drop the pasted spaces.
+        await user.paste('   ');
+        await flush();
+        expect((await getStoredSettings()).projectRules[0]!.pattern).toBe('other-project');
+        expect(valueInput.value).toBe('other-project');
+      },
+    );
+
     it('Detail page: the Match type Select changes matchType and adapts the value field label between Project ID and Pattern', async () => {
       const user = userEvent.setup();
       render(<App settingsStore={new SettingsStoreImpl()} />);
