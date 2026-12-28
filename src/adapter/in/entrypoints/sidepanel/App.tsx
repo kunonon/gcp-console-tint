@@ -5,7 +5,6 @@ import type { Fill } from '../../../../domain/gradient';
 import { PaletteEntry, type PaletteEntryId } from '../../../../domain/palette';
 import { type MatchType, ProjectRule, type ProjectRuleId } from '../../../../domain/project-rule';
 import { ProjectSettings } from '../../../../domain/project-settings';
-import { TopBarHeight } from '../../../../domain/top-bar-height';
 import { type SettingsStore, StoredSettingsError } from '../../../../port/settings-store';
 import { fillCss } from '../../fill-css';
 import { useRowReorder } from '../../hooks/useRowReorder';
@@ -21,6 +20,7 @@ import MatchTypeSelect from './components/MatchTypeSelect';
 import PaletteColorPicker from './components/PaletteColorPicker';
 import { Presence } from './components/Presence';
 import StoredSettingsRecovery from './components/StoredSettingsRecovery';
+import TopBarHeightInput from './components/TopBarHeightInput';
 
 const nameInputClassName = 'h-8 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2 text-sm';
 
@@ -542,20 +542,9 @@ function App({ settingsStore }: { settingsStore: SettingsStore }) {
                   <div className="flex min-h-8 items-center justify-between">
                     <span className="text-sm">Height</span>
                     <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        aria-label="Top bar height"
-                        min={TopBarHeight.MIN.toPixels()}
-                        max={TopBarHeight.MAX.toPixels()}
-                        value={currentSettings.topBar.height.toPixels()}
-                        onChange={(e) => {
-                          // Anything the domain refuses is ignored rather than corrected: an empty
-                          // input (valueAsNumber is NaN) or a value outside the range simply leaves
-                          // the last valid height in place.
-                          const height = TopBarHeight.fromPixels(e.target.valueAsNumber);
-                          if (height) updateCurrent((ps) => ps.changeTopBar(ps.topBar.changeHeight(height)));
-                        }}
-                        className="outlined-control h-8 w-16 rounded-md border border-border bg-transparent px-2 text-sm"
+                      <TopBarHeightInput
+                        value={currentSettings.topBar.height}
+                        onChange={(height) => updateCurrent((ps) => ps.changeTopBar(ps.topBar.changeHeight(height)))}
                       />
                       <span className="text-sm text-muted">px</span>
                     </div>
