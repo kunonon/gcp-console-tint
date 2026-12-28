@@ -214,6 +214,28 @@ describe('AddRuleModal', () => {
     expect(onAdd).toHaveBeenCalledWith('exact', 'my-project');
   });
 
+  it('ignores the Enter that confirms IME text, and adds one rule on the next plain Enter', async () => {
+    const onAdd = vi.fn();
+    const user = userEvent.setup();
+    renderHarness(onAdd);
+    const dialog = await openModal(user);
+
+    const valueInput = within(dialog).getByLabelText('Project ID');
+    fireEvent.change(valueInput, { target: { value: 'my-project' } });
+    fireEvent.keyDown(valueInput, { key: 'Enter', isComposing: true });
+
+    expect(onAdd).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    fireEvent.keyDown(valueInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(onAdd).toHaveBeenCalledTimes(1);
+    expect(onAdd).toHaveBeenCalledWith('exact', 'my-project');
+  });
+
   it('pressing Enter while the value is blank does not call onAdd and leaves the modal open', async () => {
     const onAdd = vi.fn();
     const user = userEvent.setup();
