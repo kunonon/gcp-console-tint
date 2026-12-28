@@ -4,7 +4,7 @@ import type { Theme } from '../../../../domain/tint-settings';
 import { THEME_HINT_KEY } from '../../theme';
 import { useTheme } from '../useTheme';
 
-// A controllable stand-in for window.matchMedia (jsdom has none): `matches` can be flipped and a
+// A controllable stand-in for window.matchMedia: `matches` can be flipped and a
 // 'change' dispatched, and the registered listeners stay inspectable.
 function stubMatchMedia(matches: boolean) {
   const listeners = new Set<() => void>();

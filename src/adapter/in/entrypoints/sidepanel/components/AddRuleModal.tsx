@@ -54,7 +54,8 @@ export default function AddRuleModal({ onAdd, children }: AddRuleModalProps) {
   };
 
   const handleValueKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') commit();
+    // The Enter that confirms IME text must not add the half-typed value.
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit();
   };
 
   return (

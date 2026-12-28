@@ -1,4 +1,4 @@
-import { Button, Popover, ScrollShadow, Tooltip } from '@heroui/react';
+import { Button, Popover, type PressEvent, ScrollShadow, Tooltip } from '@heroui/react';
 import { useState } from 'react';
 
 export interface DeleteConfirmItem {
@@ -24,7 +24,8 @@ interface DeleteConfirmPopoverProps {
   tooltipLabel: string;
   /** Rule patterns read as data in monospace; a color's name does not. */
   monospace?: boolean;
-  onConfirm: () => void;
+  /** Gets the confirm press, so the caller can tell how it was made. */
+  onConfirm: (event: PressEvent) => void;
   children: React.ReactNode;
 }
 

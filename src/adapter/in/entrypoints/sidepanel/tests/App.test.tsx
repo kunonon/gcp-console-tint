@@ -150,6 +150,12 @@ async function closePicker(user: ReturnType<typeof userEvent.setup>) {
   });
 }
 
+// A control that goes away hands its focus on in the next animation frame. A frame requested here
+// runs after that one, so a late move cannot take focus from whatever the test does next.
+async function nextFrame() {
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+}
+
 // Opens a DeleteConfirmPopover by clicking its trigger button (e.g. a row's "Delete", or a
 // palette entry's "Remove color") and returns the opened popover.
 async function openDeleteConfirm(user: ReturnType<typeof userEvent.setup>, trigger: HTMLElement) {
@@ -165,6 +171,7 @@ async function confirmDelete(user: ReturnType<typeof userEvent.setup>, trigger: 
   await waitFor(() => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+  await nextFrame();
 }
 
 function getPaletteSwatch(dialog: HTMLElement, entryLabel: string): HTMLButtonElement {
@@ -253,14 +260,21 @@ async function addRuleWithMatchType(user: ReturnType<typeof userEvent.setup>, ma
   });
 }
 
+// Edit moves focus to Back on the next animation frame. Waiting for that keeps a late frame from
+// taking focus away from whatever the test focuses next.
+async function waitForBackFocus() {
+  const back = await screen.findByRole('button', { name: 'Back' });
+  await waitFor(() => expect(document.activeElement).toBe(back));
+}
+
 async function openRuleDetail(user: ReturnType<typeof userEvent.setup>, pattern: string) {
   await user.click(within(getRuleRow(pattern)).getByRole('button', { name: 'Edit' }));
-  await screen.findByRole('button', { name: 'Back' });
+  await waitForBackFocus();
 }
 
 async function openRuleDetailAt(user: ReturnType<typeof userEvent.setup>, index: number) {
   await user.click(within(getRuleRowAt(index)).getByRole('button', { name: 'Edit' }));
-  await screen.findByRole('button', { name: 'Back' });
+  await waitForBackFocus();
 }
 
 async function goBack(user: ReturnType<typeof userEvent.setup>) {
@@ -268,6 +282,7 @@ async function goBack(user: ReturnType<typeof userEvent.setup>) {
   await waitFor(() => {
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
   });
+  await nextFrame();
 }
 
 // jsdom lays nothing out, so the rule rows are given a layout for the reordering to measure: 36px
@@ -306,7 +321,8 @@ function layOutRuleRows() {
 }
 
 // A primary mouse button. PointerEventInit's isPrimary defaults to false, which the grip ignores.
-// jsdom has no setPointerCapture, so these also check that reordering works without it.
+// jsdom never captures the pointer (setPointerCapture is missing or a no-op), so these also check
+// that reordering works without capture.
 const POINTER = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
 
 // Presses the row's grip at the row's center, moves through `path` (viewport y) and releases on its
@@ -1580,7 +1596,7 @@ describe('App', () => {
     expect(heightInput.classList.contains('outlined-control')).toBe(true);
   });
 
-  it('emptying the Top bar Height input is ignored: the previous valid value is kept in storage (valueAsNumber is NaN for an empty number input, which fails the Number.isFinite guard)', async () => {
+  it('emptying the Top bar Height input saves nothing: the previous valid value is kept in storage', async () => {
     const user = userEvent.setup();
     render(<App settingsStore={new SettingsStoreImpl()} />);
     await screen.findByRole('button', { name: 'Add rule' });
@@ -1597,6 +1613,41 @@ describe('App', () => {
 
     // No save happens for the empty value, so the last valid value remains in storage.
     expect((await getStoredSettings()).projectRules[0]!.settings.topBar.height).toBe(15);
+  });
+
+  it('Top bar: the Height input can be emptied and retyped, and the retyped height is saved', async () => {
+    const user = userEvent.setup();
+    render(<App settingsStore={new SettingsStoreImpl()} />);
+    await screen.findByRole('button', { name: 'Add rule' });
+    await addRule(user, 'my-project');
+    await openRuleDetail(user, 'my-project');
+
+    const heightInput = within(getCard('Top bar')).getByLabelText('Top bar height') as HTMLInputElement;
+    await user.click(heightInput);
+    await user.keyboard('{Backspace}');
+    expect(heightInput.value).toBe('');
+    await user.keyboard('20');
+    expect(heightInput.value).toBe('20');
+
+    await waitFor(async () => {
+      expect((await getStoredSettings()).projectRules[0]!.settings.topBar.height).toBe(20);
+    });
+  });
+
+  it("an unfinished Top bar Height does not carry over to another rule's detail page", async () => {
+    const user = userEvent.setup();
+    render(<App settingsStore={new SettingsStoreImpl()} />);
+    await screen.findByRole('button', { name: 'Add rule' });
+    await addRule(user, 'alpha');
+    await addRule(user, 'beta');
+
+    await openRuleDetail(user, 'alpha');
+    await user.clear(within(getCard('Top bar')).getByLabelText('Top bar height'));
+    await goBack(user);
+    await openRuleDetail(user, 'beta');
+
+    const heightInput = within(getCard('Top bar')).getByLabelText('Top bar height') as HTMLInputElement;
+    expect(heightInput.value).toBe('4');
   });
 
   it('Top bar: the Stripes switch toggles topBar.stripes in storage', async () => {
@@ -1899,24 +1950,22 @@ describe('App', () => {
     expect(reloaded.projectRules[0]!.settings.topBar.height.toPixels()).toBe(19);
   });
 
-  it('loads settings once on mount; external storage changes made afterward are not reflected in the UI (no live storage.onChanged listener, unlike content.ts)', async () => {
+  it('reflects settings saved elsewhere after mount, and leaves the detail page when its rule is deleted there', async () => {
+    const user = userEvent.setup();
     render(<App settingsStore={new SettingsStoreImpl()} />);
     await screen.findByRole('button', { name: 'Add rule' });
+    // Another window's side panel writes through a store of its own.
+    const elsewhere = new SettingsStoreImpl();
 
-    // Simulate another tab/window (or content.ts's own writes) changing storage after this
-    // sidepanel instance has already completed its one-time load.
-    await fakeBrowser.storage.local.set({
-      tintSettings: {
-        schemaVersion: CURRENT_VERSION,
-        projectRules: [{ id: 'external', pattern: 'from-elsewhere', settings: { topBarColor: '#334455' } }],
-      },
-    });
+    await act(() => elsewhere.save(new TintSettings([DomainProjectRule.create('exact', 'from-elsewhere')], 'auto')));
+    expect(getAllRuleRows()).toHaveLength(1);
 
-    // Give any (hypothetical) listener a chance to fire; App registers none, so nothing changes.
-    await flush();
+    await user.click(within(getRuleRow('from-elsewhere')).getByRole('button', { name: 'Edit' }));
+    await waitForBackFocus();
+    await act(() => elsewhere.save(new TintSettings([], 'auto')));
 
+    expect(await screen.findByRole('button', { name: 'Add rule' })).toBeTruthy();
     expect(screen.queryByText('from-elsewhere')).toBeNull();
-    expect(getAllRuleRows()).toHaveLength(0);
   });
 
   describe('Rules', () => {
@@ -2026,6 +2075,36 @@ describe('App', () => {
       // "Invalid regular expression" warning is shown for it.
       expect(screen.queryByText('Invalid regular expression')).toBeNull();
     });
+
+    it.each([
+      { matchType: 'exact' as const, label: 'Project ID' },
+      { matchType: 'regex' as const, label: 'Pattern' },
+    ])(
+      'Detail page: pasting surrounding spaces into the $matchType value saves and shows it without them',
+      async ({ matchType, label }) => {
+        const user = userEvent.setup();
+        render(<App settingsStore={new SettingsStoreImpl()} />);
+        await screen.findByRole('button', { name: 'Add rule' });
+
+        await addRuleWithMatchType(user, matchType, 'my-project');
+        await openRuleDetail(user, 'my-project');
+
+        const valueInput = screen.getByLabelText(label) as HTMLInputElement;
+        await user.clear(valueInput);
+        await user.paste('  other-project  ');
+
+        await waitFor(async () => {
+          expect((await getStoredSettings()).projectRules[0]!.pattern).toBe('other-project');
+        });
+        expect(valueInput.value).toBe('other-project');
+
+        // The trimmed value is unchanged here, and the field must still drop the pasted spaces.
+        await user.paste('   ');
+        await flush();
+        expect((await getStoredSettings()).projectRules[0]!.pattern).toBe('other-project');
+        expect(valueInput.value).toBe('other-project');
+      },
+    );
 
     it('Detail page: the Match type Select changes matchType and adapts the value field label between Project ID and Pattern', async () => {
       const user = userEvent.setup();
@@ -2839,6 +2918,111 @@ describe('App', () => {
     });
   });
 
+  // Pressing a control that the press itself takes away must not drop focus on <body>.
+  describe('keyboard focus after a control goes away', () => {
+    type User = ReturnType<typeof userEvent.setup>;
+
+    async function renderRules(patterns: string[]) {
+      await seedRules(patterns);
+      const user = userEvent.setup();
+      render(<App settingsStore={new SettingsStoreImpl()} />);
+      await screen.findByRole('button', { name: 'Add rule' });
+      return user;
+    }
+
+    async function pressWithEnter(user: User, button: HTMLElement) {
+      act(() => button.focus());
+      await user.keyboard('{Enter}');
+    }
+
+    async function expectFocusOn(target: () => HTMLElement) {
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(document.activeElement).toBe(target());
+      });
+    }
+
+    const rowButton = (index: number, name: string) => within(getRuleRowAt(index)).getByRole('button', { name });
+
+    it("moves focus to Add rule after a row's Delete is confirmed", async () => {
+      const user = await renderRules(['one', 'two', 'three']);
+
+      await pressWithEnter(user, rowButton(1, 'Delete'));
+      const dialog = await screen.findByRole('dialog');
+      await pressWithEnter(user, within(dialog).getByRole('button', { name: 'Delete' }));
+
+      await expectFocusOn(() => screen.getByRole('button', { name: 'Add rule' }));
+      expect(await storedPatterns()).toEqual(['one', 'three']);
+    });
+
+    it("returns focus to the row's Delete when the confirmation is cancelled", async () => {
+      const user = await renderRules(['one', 'two', 'three']);
+
+      await pressWithEnter(user, rowButton(1, 'Delete'));
+      const dialog = await screen.findByRole('dialog');
+      await pressWithEnter(user, within(dialog).getByRole('button', { name: 'Cancel' }));
+
+      await expectFocusOn(() => rowButton(1, 'Delete'));
+    });
+
+    // jsdom lays nothing out, so what keeps a long list from scrolling is checked at the call.
+    it.each([
+      { method: 'mouse', preventScroll: true },
+      { method: 'keyboard', preventScroll: false },
+      { method: 'screen reader', preventScroll: false },
+    ])(
+      'focuses Add rule with preventScroll $preventScroll after a Delete confirmed by $method',
+      async ({ method, preventScroll }) => {
+        const user = await renderRules(['one', 'two', 'three']);
+        const focus = vi.spyOn(screen.getByRole('button', { name: 'Add rule' }), 'focus');
+
+        const dialog = await openDeleteConfirm(user, rowButton(1, 'Delete'));
+        const confirm = within(dialog).getByRole('button', { name: 'Delete' });
+        if (method === 'mouse') await user.click(confirm);
+        else if (method === 'keyboard') await pressWithEnter(user, confirm);
+        // A click with no pointer or key events before it is what a screen reader sends.
+        else act(() => confirm.click());
+
+        await waitFor(() => expect(focus).toHaveBeenCalled());
+        expect(focus.mock.calls).toEqual([[{ preventScroll }]]);
+      },
+    );
+
+    it('moves focus to Add color after Remove color is confirmed', async () => {
+      const user = await renderRules(['one', 'two', 'three']);
+      await openRuleDetailAt(user, 1);
+      const colors = screen.getAllByRole('button', { name: 'Remove color' });
+
+      await pressWithEnter(user, colors[0]!);
+      const dialog = await screen.findByRole('dialog');
+      await pressWithEnter(user, within(dialog).getByRole('button', { name: 'Remove' }));
+
+      await expectFocusOn(() => screen.getByRole('button', { name: 'Add color' }));
+      expect(screen.queryAllByRole('button', { name: 'Remove color' })).toHaveLength(colors.length - 1);
+    });
+
+    it("moves focus to Back when Edit opens a rule's detail page", async () => {
+      const user = await renderRules(['one', 'two', 'three']);
+
+      await pressWithEnter(user, rowButton(1, 'Edit'));
+
+      await expectFocusOn(() => screen.getByRole('button', { name: 'Back' }));
+    });
+
+    it.each([
+      { kind: 'a plain id', id: 'two' },
+      // Each seeded pattern is also the rule's id.
+      { kind: 'an id with quotes, a bracket, a backslash and a space', id: 'a"b]\\c d\'e' },
+    ])("moves focus back to the edited row's Edit after Back, with $kind", async ({ id }) => {
+      const user = await renderRules(['one', id, 'three']);
+      await openRuleDetailAt(user, 1);
+
+      await pressWithEnter(user, screen.getByRole('button', { name: 'Back' }));
+
+      await expectFocusOn(() => rowButton(1, 'Edit'));
+    });
+  });
+
   describe('Settings', () => {
     it('gates the side panel while the initial settings read is pending', async () => {
       const store = new SettingsStoreImpl();
@@ -2898,8 +3082,8 @@ describe('App', () => {
 
       render(<App settingsStore={store} />);
 
-      // jsdom has no matchMedia, so the default 'auto' would show light here: mounting must not
-      // replace what was painted with the default theme.
+      // jsdom never reports a dark system scheme, so the default 'auto' would show light here:
+      // mounting must not replace what was painted with the default theme.
       expect(screen.getByRole('status').textContent).toContain('Loading settings');
       expect(root.classList.contains('dark')).toBe(true);
       expect(localStorage.getItem(THEME_HINT_KEY)).toBe('dark');
@@ -3700,7 +3884,9 @@ describe('App', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       await user.click(screen.getByRole('button', { name: 'Export' }));
       await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(2));
-      expect(load).toHaveBeenCalledTimes(3);
+      // One read per Export, and one after the import's save: its own change notification arrived
+      // while the save was pending, so the panel read storage again once the queue was empty.
+      expect(load).toHaveBeenCalledTimes(4);
       expect(screen.getByRole('status').textContent).toBe('Backup readyPrepared a backup of 2 saved rules.');
     });
 

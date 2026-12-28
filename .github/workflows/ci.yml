@@ -34,7 +34,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.15.0
+          node-version: 26.15.1
           cache: pnpm
 
       - name: Install dependencies
@@ -84,8 +84,8 @@ jobs:
         browser: [chrome, firefox]
         suite: [ui, other]
     env:
-      E2E_CHROME_VERSION: 158.0.8127.107
-      E2E_FIREFOX_VERSION: stable_161.0.1
+      E2E_CHROME_VERSION: 159.0.8154.59
+      E2E_FIREFOX_VERSION: stable_162.0
       GECKODRIVER_VERSION: 0.37.1
     steps:
       - name: Checkout repository
@@ -99,7 +99,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.15.0
+          node-version: 26.15.1
           cache: pnpm
 
       # Fills the host pnpm store on a cache miss; the container below installs from it.

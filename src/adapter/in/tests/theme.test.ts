@@ -3,7 +3,7 @@ import { readThemeHint, showHintedTheme, showTheme, systemDarkQuery, THEME_HINT_
 
 const isDark = () => document.documentElement.classList.contains('dark');
 
-// jsdom has no matchMedia; this stands in for the system colour scheme.
+// Stands in for the system colour scheme (jsdom on its own never reports a dark one).
 function stubSystemScheme(dark: boolean) {
   const matchMedia = vi.fn(() => ({ matches: dark }));
   vi.stubGlobal('matchMedia', matchMedia);
@@ -71,6 +71,8 @@ describe('systemDarkQuery', () => {
   });
 
   it('is undefined without matchMedia', () => {
+    vi.stubGlobal('matchMedia', undefined);
+
     expect(systemDarkQuery()).toBeUndefined();
   });
 });
@@ -113,6 +115,7 @@ describe('showTheme', () => {
 
   it('falls back to light for auto when matchMedia is unavailable', () => {
     document.documentElement.classList.add('dark');
+    vi.stubGlobal('matchMedia', undefined);
 
     showTheme('auto');
 

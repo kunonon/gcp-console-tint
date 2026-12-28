@@ -1,10 +1,10 @@
 services:
   dev:
-    image: node:26.15.0-trixie-slim
+    image: node:26.15.1-trixie-slim
     working_dir: /app
     stdin_open: true
     # node:26 images do not ship corepack, so it comes from npm at a pinned version.
-    command: sh -c "npm install -g corepack@0.36.0 && corepack enable && pnpm install && pnpm dev"
+    command: sh -c "npm install -g corepack@0.37.0 && corepack enable && pnpm install && pnpm dev"
     ports:
       - "3000:3000"
     volumes:

@@ -87,7 +87,8 @@ interface TintSettings {
 // fixtures are current-schema data that no migration step touches.
 const CURRENT_VERSION = '0.5.0';
 
-// Our main() reads `ctx.addEventListener` to subscribe to WXT's `wxt:locationchange` event, and
+// Our main() reads `ctx.addEventListener` to subscribe to URL changes (the Navigation API's
+// `currententrychange`, or WXT's `wxt:locationchange` where that API is missing, as in jsdom), and
 // `ctx.onInvalidated` to stop watching the page. The real ContentScriptContext is only constructed
 // by WXT's entrypoint wrapper (not present when importing content.ts directly in tests), so we
 // provide a minimal fake here: addEventListener forwards to the target's native one, and
@@ -176,8 +177,8 @@ function setLocation(url: string) {
   window.history.pushState({}, '', url);
 }
 
-// Mirrors WXT's WxtLocationChangeEvent payload: the handler must read the project id from
-// event.newUrl (the real event fires before window.location is committed).
+// Mirrors WXT's WxtLocationChangeEvent payload, for the path without the Navigation API: the
+// handler reads the project id from event.newUrl.
 function triggerLocationChange(newUrl: string = location.href) {
   const event = new Event('wxt:locationchange') as Event & { newUrl: URL };
   event.newUrl = new URL(newUrl, location.origin);
@@ -995,6 +996,82 @@ describe('content script', () => {
     expect(hexOrRgb('#222222')).toContain(getElements().bar.style.backgroundColor);
   });
 
+  describe('with the Navigation API', () => {
+    let navigation: EventTarget;
+
+    beforeEach(() => {
+      navigation = new EventTarget();
+      vi.stubGlobal('navigation', navigation);
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    async function runOnAlpha() {
+      const rule = (pattern: string, color: string) => ({
+        id: pattern,
+        matchType: 'exact' as const,
+        pattern,
+        settings: { topBar: { color: { paletteId: null, custom: solid(color) } } },
+      });
+      await fakeBrowser.storage.local.set(
+        tintSettings({ projectRules: [rule('alpha', '#111111'), rule('beta', '#222222')] }),
+      );
+      setLocation('/?project=alpha');
+      runContentScript();
+      await flush();
+      expect(hexOrRgb('#111111')).toContain(getElements().bar.style.backgroundColor);
+    }
+
+    // Updates window.location first, as the browser has by the time it fires the event.
+    function commitNavigation(url: string) {
+      setLocation(url);
+      navigation.dispatchEvent(new Event('currententrychange'));
+    }
+
+    it('keeps the tint when a download fires navigate without changing the URL', async () => {
+      await runOnAlpha();
+      const { bar, styleEl } = getElements();
+      const css = styleEl.textContent;
+
+      // What a click on <a download href="blob:..."> fires, plus the event WXT would derive from it.
+      navigation.dispatchEvent(new Event('navigate'));
+      triggerLocationChange(`blob:${location.origin}/0b9c7f0e-download`);
+
+      expect(bar.style.display).not.toBe('none');
+      expect(hexOrRgb('#111111')).toContain(bar.style.backgroundColor);
+      expect(styleEl.textContent).toBe(css);
+    });
+
+    it("applies the new project's color on currententrychange, once the URL is committed", async () => {
+      await runOnAlpha();
+
+      commitNavigation('/?project=beta');
+
+      expect(hexOrRgb('#222222')).toContain(getElements().bar.style.backgroundColor);
+    });
+
+    it('clears the tint on currententrychange to a project no rule matches', async () => {
+      await runOnAlpha();
+
+      commitNavigation('/?project=unknown-project');
+
+      const { bar, styleEl } = getElements();
+      expect(bar.style.display).toBe('none');
+      expect(styleEl.textContent).toBe('');
+    });
+
+    it('stops following currententrychange once the content script is invalidated', async () => {
+      await runOnAlpha();
+
+      invalidateContentScripts();
+      commitNavigation('/?project=beta');
+
+      expect(hexOrRgb('#111111')).toContain(getElements().bar.style.backgroundColor);
+    });
+  });
+
   it('resolves colors from each rule\'s own palette independently when the "project" param switches between rules', async () => {
     await fakeBrowser.storage.local.set(
       tintSettings({
@@ -1231,20 +1308,25 @@ describe('content script', () => {
   });
 
   describe('project-switch transitions', () => {
-    it('does not throw and treats motion as enabled when window.matchMedia is undefined (plain jsdom)', async () => {
-      expect(window.matchMedia).toBeUndefined();
+    it('does not throw and treats motion as enabled when window.matchMedia is undefined', async () => {
+      vi.stubGlobal('matchMedia', undefined);
+      try {
+        expect(window.matchMedia).toBeUndefined();
 
-      await fakeBrowser.storage.local.set(
-        tintSettingsWithRule({ topBar: { color: { paletteId: null, custom: solid('#111111') } } }),
-      );
-      setTestProjectLocation();
+        await fakeBrowser.storage.local.set(
+          tintSettingsWithRule({ topBar: { color: { paletteId: null, custom: solid('#111111') } } }),
+        );
+        setTestProjectLocation();
 
-      expect(() => runContentScript()).not.toThrow();
-      await flush();
+        expect(() => runContentScript()).not.toThrow();
+        await flush();
 
-      const { bar, styleEl } = getElements();
-      expect(bar.style.transition).not.toBe('');
-      expect(styleEl.textContent).toContain('transition:');
+        const { bar, styleEl } = getElements();
+        expect(bar.style.transition).not.toBe('');
+        expect(styleEl.textContent).toContain('transition:');
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
     it('applies the color and height transitions to the bar element when motion is not reduced', async () => {
@@ -1923,5 +2005,85 @@ describe('fill property registrations', () => {
     );
     // The rule element (the first <style>) is the one emptied, not the registrations.
     expect(getElements().styleEl.textContent).toBe('');
+  });
+});
+
+// The content script can run again in a page an earlier run already tinted, as when an updated
+// extension is injected into an open tab.
+describe('a second run in the same page', () => {
+  let shellRoot: ShadowRoot;
+
+  beforeEach(async () => {
+    shellRoot = renderShellBar();
+    await fakeBrowser.storage.local.set(tintSettingsWithRule({}));
+    setTestProjectLocation();
+  });
+
+  async function run() {
+    runContentScript();
+    await flush();
+  }
+
+  const elementsAdded = () => ({
+    bars: document.querySelectorAll(':root > div').length,
+    styles: document.querySelectorAll(':root > style').length,
+    // The console's own style comes first in the shell root.
+    shellStyles: shellRoot.querySelectorAll('style').length - 1,
+  });
+
+  const rules = () => [
+    ...Array.from(document.querySelectorAll(':root > style'), (style) => style.textContent),
+    ...Array.from(shellRoot.querySelectorAll('style'), (style) => style.textContent).slice(1),
+  ];
+
+  it('leaves only one bar and one set of style elements', async () => {
+    await run();
+    invalidateContentScripts();
+    await run();
+
+    expect(elementsAdded()).toEqual({ bars: 1, styles: 2, shellStyles: 1 });
+  });
+
+  it('removes the whole tint on moving to a project no rule matches', async () => {
+    await run();
+    invalidateContentScripts();
+    await run();
+
+    setLocation('/?project=elsewhere');
+    triggerLocationChange();
+
+    expect(getElements().bar.style.display).toBe('none');
+    // The @property registrations stay; the console's rules in the document and the shell root go.
+    expect(rules()).toEqual(['', expect.stringContaining('@property'), '']);
+    expect(elementsAdded()).toEqual({ bars: 1, styles: 2, shellStyles: 1 });
+  });
+
+  it('removes the shell style when the settings are empty by then', async () => {
+    await run();
+    invalidateContentScripts();
+    await fakeBrowser.storage.local.clear();
+    await run();
+
+    expect(getElements().bar.style.display).toBe('none');
+    expect(elementsAdded()).toEqual({ bars: 1, styles: 2, shellStyles: 0 });
+  });
+
+  it('gets no shell style back from the invalidated run when the settings change', async () => {
+    await run();
+    invalidateContentScripts();
+    shellRoot.querySelectorAll('style')[1]?.remove();
+
+    await fakeBrowser.storage.local.set(tintSettingsWithRule({ topBar: { height: 8 } }));
+    await flush();
+
+    expect(elementsAdded().shellStyles).toBe(0);
+  });
+
+  // The shell root is left out: without the callback, the earlier run still watches it.
+  it('leaves only one bar and one set of document styles when the first run was never invalidated', async () => {
+    await run();
+    await run();
+
+    expect(elementsAdded()).toMatchObject({ bars: 1, styles: 2 });
   });
 });
