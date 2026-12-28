@@ -150,6 +150,12 @@ async function closePicker(user: ReturnType<typeof userEvent.setup>) {
   });
 }
 
+// A control that goes away hands its focus on in the next animation frame. A frame requested here
+// runs after that one, so a late move cannot take focus from whatever the test does next.
+async function nextFrame() {
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+}
+
 // Opens a DeleteConfirmPopover by clicking its trigger button (e.g. a row's "Delete", or a
 // palette entry's "Remove color") and returns the opened popover.
 async function openDeleteConfirm(user: ReturnType<typeof userEvent.setup>, trigger: HTMLElement) {
@@ -165,6 +171,7 @@ async function confirmDelete(user: ReturnType<typeof userEvent.setup>, trigger: 
   await waitFor(() => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+  await nextFrame();
 }
 
 function getPaletteSwatch(dialog: HTMLElement, entryLabel: string): HTMLButtonElement {
@@ -253,14 +260,21 @@ async function addRuleWithMatchType(user: ReturnType<typeof userEvent.setup>, ma
   });
 }
 
+// Edit moves focus to Back on the next animation frame. Waiting for that keeps a late frame from
+// taking focus away from whatever the test focuses next.
+async function waitForBackFocus() {
+  const back = await screen.findByRole('button', { name: 'Back' });
+  await waitFor(() => expect(document.activeElement).toBe(back));
+}
+
 async function openRuleDetail(user: ReturnType<typeof userEvent.setup>, pattern: string) {
   await user.click(within(getRuleRow(pattern)).getByRole('button', { name: 'Edit' }));
-  await screen.findByRole('button', { name: 'Back' });
+  await waitForBackFocus();
 }
 
 async function openRuleDetailAt(user: ReturnType<typeof userEvent.setup>, index: number) {
   await user.click(within(getRuleRowAt(index)).getByRole('button', { name: 'Edit' }));
-  await screen.findByRole('button', { name: 'Back' });
+  await waitForBackFocus();
 }
 
 async function goBack(user: ReturnType<typeof userEvent.setup>) {
@@ -268,6 +282,7 @@ async function goBack(user: ReturnType<typeof userEvent.setup>) {
   await waitFor(() => {
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
   });
+  await nextFrame();
 }
 
 // jsdom lays nothing out, so the rule rows are given a layout for the reordering to measure: 36px
@@ -1946,7 +1961,7 @@ describe('App', () => {
     expect(getAllRuleRows()).toHaveLength(1);
 
     await user.click(within(getRuleRow('from-elsewhere')).getByRole('button', { name: 'Edit' }));
-    await screen.findByRole('button', { name: 'Back' });
+    await waitForBackFocus();
     await act(() => elsewhere.save(new TintSettings([], 'auto')));
 
     expect(await screen.findByRole('button', { name: 'Add rule' })).toBeTruthy();
@@ -2900,6 +2915,111 @@ describe('App', () => {
         // The other rule keeps its own default reference untouched.
         expect(beta.settings.topBar.color.paletteId).toBe('default');
       });
+    });
+  });
+
+  // Pressing a control that the press itself takes away must not drop focus on <body>.
+  describe('keyboard focus after a control goes away', () => {
+    type User = ReturnType<typeof userEvent.setup>;
+
+    async function renderRules(patterns: string[]) {
+      await seedRules(patterns);
+      const user = userEvent.setup();
+      render(<App settingsStore={new SettingsStoreImpl()} />);
+      await screen.findByRole('button', { name: 'Add rule' });
+      return user;
+    }
+
+    async function pressWithEnter(user: User, button: HTMLElement) {
+      act(() => button.focus());
+      await user.keyboard('{Enter}');
+    }
+
+    async function expectFocusOn(target: () => HTMLElement) {
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(document.activeElement).toBe(target());
+      });
+    }
+
+    const rowButton = (index: number, name: string) => within(getRuleRowAt(index)).getByRole('button', { name });
+
+    it("moves focus to Add rule after a row's Delete is confirmed", async () => {
+      const user = await renderRules(['one', 'two', 'three']);
+
+      await pressWithEnter(user, rowButton(1, 'Delete'));
+      const dialog = await screen.findByRole('dialog');
+      await pressWithEnter(user, within(dialog).getByRole('button', { name: 'Delete' }));
+
+      await expectFocusOn(() => screen.getByRole('button', { name: 'Add rule' }));
+      expect(await storedPatterns()).toEqual(['one', 'three']);
+    });
+
+    it("returns focus to the row's Delete when the confirmation is cancelled", async () => {
+      const user = await renderRules(['one', 'two', 'three']);
+
+      await pressWithEnter(user, rowButton(1, 'Delete'));
+      const dialog = await screen.findByRole('dialog');
+      await pressWithEnter(user, within(dialog).getByRole('button', { name: 'Cancel' }));
+
+      await expectFocusOn(() => rowButton(1, 'Delete'));
+    });
+
+    // jsdom lays nothing out, so what keeps a long list from scrolling is checked at the call.
+    it.each([
+      { method: 'mouse', preventScroll: true },
+      { method: 'keyboard', preventScroll: false },
+      { method: 'screen reader', preventScroll: false },
+    ])(
+      'focuses Add rule with preventScroll $preventScroll after a Delete confirmed by $method',
+      async ({ method, preventScroll }) => {
+        const user = await renderRules(['one', 'two', 'three']);
+        const focus = vi.spyOn(screen.getByRole('button', { name: 'Add rule' }), 'focus');
+
+        const dialog = await openDeleteConfirm(user, rowButton(1, 'Delete'));
+        const confirm = within(dialog).getByRole('button', { name: 'Delete' });
+        if (method === 'mouse') await user.click(confirm);
+        else if (method === 'keyboard') await pressWithEnter(user, confirm);
+        // A click with no pointer or key events before it is what a screen reader sends.
+        else act(() => confirm.click());
+
+        await waitFor(() => expect(focus).toHaveBeenCalled());
+        expect(focus.mock.calls).toEqual([[{ preventScroll }]]);
+      },
+    );
+
+    it('moves focus to Add color after Remove color is confirmed', async () => {
+      const user = await renderRules(['one', 'two', 'three']);
+      await openRuleDetailAt(user, 1);
+      const colors = screen.getAllByRole('button', { name: 'Remove color' });
+
+      await pressWithEnter(user, colors[0]!);
+      const dialog = await screen.findByRole('dialog');
+      await pressWithEnter(user, within(dialog).getByRole('button', { name: 'Remove' }));
+
+      await expectFocusOn(() => screen.getByRole('button', { name: 'Add color' }));
+      expect(screen.queryAllByRole('button', { name: 'Remove color' })).toHaveLength(colors.length - 1);
+    });
+
+    it("moves focus to Back when Edit opens a rule's detail page", async () => {
+      const user = await renderRules(['one', 'two', 'three']);
+
+      await pressWithEnter(user, rowButton(1, 'Edit'));
+
+      await expectFocusOn(() => screen.getByRole('button', { name: 'Back' }));
+    });
+
+    it.each([
+      { kind: 'a plain id', id: 'two' },
+      // Each seeded pattern is also the rule's id.
+      { kind: 'an id with quotes, a bracket, a backslash and a space', id: 'a"b]\\c d\'e' },
+    ])("moves focus back to the edited row's Edit after Back, with $kind", async ({ id }) => {
+      const user = await renderRules(['one', id, 'three']);
+      await openRuleDetailAt(user, 1);
+
+      await pressWithEnter(user, screen.getByRole('button', { name: 'Back' }));
+
+      await expectFocusOn(() => rowButton(1, 'Edit'));
     });
   });
 
